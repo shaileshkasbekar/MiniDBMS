@@ -1,0 +1,42 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build and test MiniDBMS",
+            "type": "shell",
+            "command": "${workspaceFolder}\\build.bat",
+            "options": { "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } },
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "Run MiniDB shell",
+            "type": "shell",
+            "command": "${workspaceFolder}\\run.bat",
+            "options": { "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } },
+            "problemMatcher": []
+        },
+        {
+            "label": "Start web interface (MiniDB Studio)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\server.bat",
+            "options": { "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } },
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "Browser end-to-end test",
+            "type": "shell",
+            "command": "${workspaceFolder}\\e2e.bat",
+            "options": { "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run benchmark",
+            "type": "shell",
+            "command": "${workspaceFolder}\\bench.bat",
+            "options": { "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } },
+            "problemMatcher": []
+        }
+    ]
+}

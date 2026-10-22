@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="minidb-token" content="{{MINIDB_TOKEN}}">
+  <title>MiniDB Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='8' rx='11' ry='4' fill='%2322c55e'/%3E%3Cpath d='M5 8v16c0 2.2 4.9 4 11 4s11-1.8 11-4V8c0 2.2-4.9 4-11 4S5 10.2 5 8z' fill='%23159947'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="8" rx="11" ry="4"/><path d="M5 8v16c0 2.2 4.9 4 11 4s11-1.8 11-4V8c0 2.2-4.9 4-11 4S5 10.2 5 8z"/></svg>
+      <span class="brand-name">MiniDB <em>Studio</em></span>
+    </div>
+    <label class="db-picker" title="Current database (runs USE when changed)">
+      <span>Database</span>
+      <select id="dbSelect" aria-label="Current database"></select>
+    </label>
+    <div class="conn" id="conn" data-state="pending">
+      <span class="dot"></span><span id="connText">Connecting…</span>
+    </div>
+    <div class="datadir" id="dataDir" title="Data directory"></div>
+  </header>
+
+  <div class="layout">
+    <!-- Left: tables and schema -->
+    <aside class="sidebar" aria-label="Tables">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Tables in <span class="db-name" id="dbName">main</span></h2>
+          <button class="icon-btn" id="refreshTables" title="Refresh tables" aria-label="Refresh tables">&#x21bb;</button>
+        </div>
+        <ul class="table-list" id="tableList"></ul>
+      </section>
+      <section class="panel schema-panel" id="schemaPanel" hidden>
+        <div class="panel-head">
+          <h2 id="schemaTitle">Schema</h2>
+          <button class="icon-btn" id="closeSchema" title="Close" aria-label="Close schema">&times;</button>
+        </div>
+        <div id="schemaBody"></div>
+      </section>
+    </aside>
+
+    <!-- Centre: editor and results -->
+    <main class="main">
+      <section class="card editor-card">
+        <div class="toolbar">
+          <button class="btn primary" id="runBtn" title="Run (Ctrl+Enter)">
+            <span class="run-icon" aria-hidden="true">&#9654;</span><span id="runLabel">Run Query</span>
+          </button>
+          <span class="hint">Ctrl+Enter to run &middot; runs only the selection if text is selected</span>
+          <span class="spacer"></span>
+          <select id="examples" aria-label="Example queries">
+            <option value="">Examples…</option>
+          </select>
+          <button class="btn ghost" id="clearBtn">Clear</button>
+        </div>
+        <div class="editor">
+          <div class="gutter" id="gutter" aria-hidden="true"></div>
+          <div class="code-wrap">
+            <pre class="highlight" aria-hidden="true"><code id="highlight"></code></pre>
+            <textarea id="sql" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"
+                      aria-label="SQL query editor" placeholder="Type SQL here, e.g. SELECT * FROM students;"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <section class="metrics" id="metrics" aria-live="polite">
+        <div class="metric"><span class="metric-label">Execution time</span><span class="metric-value" id="mTime">—</span></div>
+        <div class="metric"><span class="metric-label">Rows returned</span><span class="metric-value" id="mRows">—</span></div>
+        <div class="metric"><span class="metric-label">Rows examined</span><span class="metric-value" id="mExamined">—</span></div>
+        <div class="metric wide"><span class="metric-label">Access path</span><span class="metric-value small" id="mPlan">—</span></div>
+      </section>
+
+      <section class="card results-card">
+        <div class="result-tabs" id="resultTabs" role="tablist"></div>
+        <div class="error-box" id="errorBox" role="alert" hidden></div>
+        <div class="result-body" id="resultBody">
+          <div class="empty">Run a query to see results here.</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Right: statistics and history -->
+    <aside class="rightbar">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Database statistics</h2>
+          <button class="icon-btn" id="refreshStats" title="Refresh statistics" aria-label="Refresh statistics">&#x21bb;</button>
+        </div>
+        <div class="stats-grid" id="stats"></div>
+      </section>
+      <section class="panel history-panel">
+        <div class="panel-head">
+          <h2>Query history</h2>
+          <button class="link-btn" id="clearHistory">Clear</button>
+        </div>
+        <ul class="history" id="history"></ul>
+      </section>
+    </aside>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

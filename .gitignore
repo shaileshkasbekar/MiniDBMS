@@ -1,0 +1,5 @@
+build/
+data/
+bench_data/
+benchmark_results/
+*.tmp

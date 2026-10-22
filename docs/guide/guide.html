@@ -1,0 +1,1118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MiniDBMS: Complete Guide</title>
+<style>
+  @page {
+    size: A4;
+    margin: 18mm 17mm 18mm 17mm;
+    @bottom-center { content: "MiniDBMS: Complete Guide  ·  page " counter(page); font: 8.5pt "Segoe UI", Arial, sans-serif; color: #6b7785; }
+  }
+  @page :first { @bottom-center { content: none; } }
+
+  :root { --green: #15803d; --green-l: #22c55e; --green-bg: #ecfdf3; --ink: #1d2733; --dim: #5b6776; --line: #d9e1ea; --code-bg: #f4f7fa; }
+  * { box-sizing: border-box; }
+  body { font: 10.4pt/1.5 "Segoe UI", Arial, sans-serif; color: var(--ink); margin: 0; }
+  h1 { font-size: 21pt; color: var(--green); margin: 0 0 8px; border-bottom: 3px solid var(--green-l); padding-bottom: 6px; break-before: page; }
+  h2 { font-size: 14pt; color: var(--ink); margin: 20px 0 6px; break-after: avoid; }
+  h2 .num { color: var(--green); }
+  h3 { font-size: 11.5pt; margin: 14px 0 4px; color: var(--green); break-after: avoid; }
+  p { margin: 5px 0 8px; }
+  ul, ol { margin: 4px 0 8px; padding-left: 20px; }
+  li { margin: 2px 0; }
+  code, .mono { font-family: Consolas, "Courier New", monospace; font-size: 9.4pt; background: var(--code-bg); padding: 0 3px; border-radius: 3px; }
+  pre { font: 9pt/1.42 Consolas, "Courier New", monospace; background: var(--code-bg); border: 1px solid var(--line); border-left: 4px solid var(--green-l);
+        border-radius: 4px; padding: 8px 10px; margin: 6px 0 10px; white-space: pre-wrap; break-inside: avoid; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 9.6pt; break-inside: auto; }
+  th { background: #e9f7ef; color: #14532d; text-align: left; font-weight: 600; }
+  th, td { border: 1px solid var(--line); padding: 4px 7px; vertical-align: top; }
+  tr { break-inside: avoid; }
+  .box { border: 1px solid #b7e4c7; background: var(--green-bg); border-radius: 6px; padding: 8px 12px; margin: 8px 0 12px; break-inside: avoid; }
+  .box.warn { border-color: #f5d48a; background: #fff8e6; }
+  .box b:first-child { color: var(--green); }
+  .box.warn b:first-child { color: #92400e; }
+  figure { margin: 8px 0 14px; text-align: center; break-inside: avoid; }
+  figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 4px; }
+  figcaption { font-size: 8.8pt; color: var(--dim); margin-top: 3px; }
+  svg { max-width: 100%; }
+  .pri { display: inline-block; font-size: 8pt; font-weight: 700; padding: 0 6px; border-radius: 8px; white-space: nowrap; }
+  .must { background: #dcfce7; color: #166534; } .should { background: #e0f2fe; color: #075985; } .good { background: #f1f5f9; color: #475569; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .small { font-size: 9pt; color: var(--dim); }
+  .qa dt { font-weight: 600; margin-top: 8px; break-after: avoid; }
+  .qa dd { margin: 2px 0 0 14px; }
+  .qa div { break-inside: avoid; }
+
+  /* cover */
+  .cover { height: 255mm; display: flex; flex-direction: column; justify-content: center; }
+  .cover .tag { color: var(--green); font-weight: 700; letter-spacing: 3px; font-size: 10pt; }
+  .cover h1 { break-before: auto; border: none; font-size: 34pt; color: var(--ink); margin: 6px 0 4px; padding: 0; }
+  .cover .sub { font-size: 15pt; color: var(--dim); margin-bottom: 28px; }
+  .cover .bar { height: 6px; width: 120px; background: var(--green-l); border-radius: 3px; margin-bottom: 28px; }
+  .cover ul { font-size: 11pt; line-height: 1.8; }
+  .toc { columns: 2; column-gap: 28px; font-size: 10.2pt; }
+  .toc div { break-inside: avoid; padding: 1px 0; }
+  .toc .part { font-weight: 700; color: var(--green); margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ COVER -->
+<section class="cover">
+  <div class="tag">FINAL-YEAR B.TECH PROJECT</div>
+  <h1>MiniDBMS</h1>
+  <div class="sub">A relational database engine built from scratch in C++17<br>Complete Guide: the project, every concept, and a study roadmap</div>
+  <div class="bar"></div>
+  <ul>
+    <li><b>Part A:</b> how the whole project works, layer by layer, with diagrams</li>
+    <li><b>Part B:</b> a dictionary of every concept: what each word means, in plain language, and where it appears in the project</li>
+    <li><b>Part C:</b> a study roadmap from zero to viva, stage by stage, with practice tasks and self-checks</li>
+    <li><b>Part D:</b> topic checklist, a 3-week crash plan, viva questions with answers, and books</li>
+  </ul>
+  <p class="small" style="margin-top:40px">Covers: SQL parser · page storage and buffer cache · disk-based B+ tree index · query planner ·
+     multiple databases · web interface (MiniDB Studio) · tests and benchmarks.<br>
+     Every number in this guide was measured or verified on the actual project.</p>
+</section>
+
+<!-- ============================================================ CONTENTS -->
+<h1>Contents</h1>
+<div class="toc">
+  <div class="part">Part A: The project</div>
+  <div>A1. What MiniDBMS is</div>
+  <div>A2. Running the project: every command explained</div>
+  <div>A3. Architecture: the layers</div>
+  <div>A4. Life of a query (step-by-step trace)</div>
+  <div>A5. Storage: pages, buffer cache, slotted pages</div>
+  <div>A6. The B+ tree index</div>
+  <div>A7. SQL front end: lexer and parser</div>
+  <div>A8. Query execution and the planner</div>
+  <div>A9. Multiple databases and the folder lock</div>
+  <div>A10. The web interface (MiniDB Studio)</div>
+  <div>A11. Testing and benchmark results</div>
+  <div>A12. Limitations and future work</div>
+  <div>A13. Source-code map</div>
+  <div>A14. Git and GitHub</div>
+  <div class="part">Part B: Concept dictionary</div>
+  <div>B1. How to read the dictionary</div>
+  <div>B2. Computer and tool basics</div>
+  <div>B3. C++ programming</div>
+  <div>B4. Database fundamentals</div>
+  <div>B5. Storage</div>
+  <div>B6. Indexing</div>
+  <div>B7. SQL processing</div>
+  <div>B8. Web and networking</div>
+  <div>B9. Software engineering</div>
+  <div class="part">Part C: Study roadmap</div>
+  <div>C1. The roadmap at a glance</div>
+  <div>C2. Stage-by-stage plan</div>
+  <div>C3. Weekly timetable</div>
+  <div class="part">Part D: Checklist, viva and resources</div>
+  <div>D1. How to use this study guide</div>
+  <div>D2. DBMS fundamentals</div>
+  <div>D3. Storage and buffer management</div>
+  <div>D4. Indexing and B+ trees</div>
+  <div>D5. Query processing</div>
+  <div>D6. Transactions and recovery</div>
+  <div>D7. C++ topics used in the code</div>
+  <div>D8. Web, networking and security</div>
+  <div>D9. Testing and performance</div>
+  <div>D10. 3-week study plan</div>
+  <div>D11. Viva questions with answers</div>
+  <div>D12. Books and resources</div>
+</div>
+
+<!-- ============================================================ PART A -->
+<h1>Part A: The project</h1>
+
+<h2><span class="num">A1.</span> What MiniDBMS is</h2>
+<p>MiniDBMS (MiniDB) is a small <b>relational database management system</b>. You type SQL, and it stores your data in files on disk and
+answers queries. It does <b>not</b> use MySQL, SQLite or any database library. Every part (the SQL parser, the file format, the index and the
+query planner) is written from scratch in C++17 using only the standard library.</p>
+<table>
+  <tr><th style="width:32%">Feature</th><th>What it means</th></tr>
+  <tr><td>SQL commands</td><td><code>CREATE/DROP DATABASE</code>, <code>USE</code>, <code>CREATE/DROP TABLE</code>, <code>CREATE/DROP INDEX</code>, <code>INSERT</code>, <code>SELECT</code>
+      (WHERE, ORDER BY, LIMIT, COUNT/SUM/AVG/MIN/MAX), <code>UPDATE</code>, <code>DELETE</code>, <code>EXPLAIN</code>, <code>SHOW</code>, <code>DESCRIBE</code></td></tr>
+  <tr><td>Data types and constraints</td><td>INT, DOUBLE, TEXT; PRIMARY KEY, UNIQUE, NOT NULL; full SQL NULL logic</td></tr>
+  <tr><td>Persistent storage</td><td>Data is kept in 4 KB pages in files, with an LRU buffer cache. It survives restarts.</td></tr>
+  <tr><td>B+ tree index</td><td>Disk-based, with node splits, merges and borrowing. 100,000 keys fit in a tree only 3 levels deep.</td></tr>
+  <tr><td>Query planner</td><td>Chooses between an index lookup, an index range scan and a full table scan. EXPLAIN shows the choice.</td></tr>
+  <tr><td>Two user interfaces</td><td>A command-line shell (<code>minidb.exe</code>) and a web dashboard (<code>minidb_server.exe</code> + browser)</td></tr>
+  <tr><td>Quality</td><td>58 C++ test cases (about 50,000 checks), a 54-check browser test, and a benchmark tool</td></tr>
+</table>
+
+<h2><span class="num">A2.</span> Running the project: every command explained</h2>
+
+<h3>Before you start: where and how to type commands</h3>
+<ul>
+  <li><b>Where:</b> in VS Code, choose <i>Terminal → New Terminal</i>. A panel opens at the bottom showing
+      <code>PS C:\Users\Lenovo\OneDrive\Documents\miniDBMS&gt;</code>. "PS" means it is <b>PowerShell</b>, the Windows command line,
+      and the path after it is the <b>current folder</b>. All commands below must be typed while you are in the project folder.
+      If you are somewhere else, go there with <code>cd C:\Users\Lenovo\OneDrive\Documents\miniDBMS</code>.</li>
+  <li><b>What <code>.\</code> means:</b> "the file in the current folder". PowerShell, for safety, will not run a program from the current
+      folder unless you write <code>.\</code> in front of it. So you type <code>.\build.bat</code>, not <code>build.bat</code>.</li>
+  <li><b>What a <code>.bat</code> file is:</b> a <i>batch file</i>, a plain text file containing a list of Windows commands that run one
+      after another. The project's <code>.bat</code> files save you from typing long commands. You can open them in VS Code to read them.</li>
+  <li><b>Arguments:</b> extra words after a command change what it does, e.g. <code>.\run.bat -f examples\demo.sql</code>.
+      Words starting with <code>-</code> or <code>--</code> are called <i>options</i> or <i>flags</i>.</li>
+  <li><b>Running vs. finished:</b> some commands finish and give you the prompt back (build, bench). Others keep running until you stop
+      them (the shell and the server). While a program is running, that terminal belongs to it. Open a second terminal with the
+      <b>+</b> button if you need one.</li>
+</ul>
+
+<h3>The everyday routine</h3>
+<table>
+  <tr><th style="width:8%">Step</th><th style="width:34%">Type</th><th>Why</th></tr>
+  <tr><td>1</td><td><code>.\build.bat</code></td><td>Turn the C++ source code into programs and test them. Needed the first time and after every code change.</td></tr>
+  <tr><td>2</td><td><code>.\server.bat</code> <i>or</i> <code>.\run.bat</code></td><td>Start MiniDB: in the browser (server) or as a text shell (run). Pick one.</td></tr>
+  <tr><td>3</td><td>SQL commands</td><td>Use the database</td></tr>
+  <tr><td>4</td><td><b>Ctrl+C</b> (server) or <code>.exit</code> (shell)</td><td>Stop it. Your data is already saved; every statement is written to disk when it finishes.</td></tr>
+</table>
+
+<h3><code>.\build.bat</code>: compile and test</h3>
+<p>This turns your <code>.cpp</code> files into <code>.exe</code> programs. Inside, it runs these steps:</p>
+<table>
+  <tr><th style="width:42%">Command inside build.bat</th><th>Meaning</th></tr>
+  <tr><td><code>set PATH=C:\msys64\mingw64\bin;%PATH%</code></td><td>Tells Windows where to find the GCC 15 compiler, CMake and Ninja (installed with MSYS2). Without it, an old GCC 6 on your PC would be used.</td></tr>
+  <tr><td><code>cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release</code></td><td><b>Configure:</b> CMake reads <code>CMakeLists.txt</code> (the project recipe) and writes build instructions into the <code>build</code> folder.
+      <code>-S .</code> = source is this folder, <code>-B build</code> = output folder, <code>-G Ninja</code> = use the Ninja build tool, <code>Release</code> = optimised, fast code.</td></tr>
+  <tr><td><code>cmake --build build</code></td><td><b>Compile and link:</b> each <code>.cpp</code> becomes an object file, and these are joined into
+      <code>minidb.exe</code>, <code>minidb_server.exe</code>, <code>minidb_bench.exe</code> and the 6 <code>test_*.exe</code> programs. Only changed files are recompiled.</td></tr>
+  <tr><td><code>ctest --test-dir build --output-on-failure</code></td><td><b>Test:</b> runs all 6 test programs and prints "100% tests passed" if everything is correct.</td></tr>
+</table>
+<p>It ends with <b>"Build and tests OK"</b>. If something fails, it prints "BUILD OR TESTS FAILED" with the reason above it.</p>
+
+<h3><code>.\run.bat</code>: the text shell</h3>
+<p>Runs <code>build\minidb.exe data</code>, which starts the shell on the <code>data</code> folder (database <code>main</code>). You see the prompt
+<code>minidb [main]&gt;</code>; the name in brackets is the current database.</p>
+<table>
+  <tr><th style="width:42%">Variation</th><th>Meaning</th></tr>
+  <tr><td><code>.\run.bat</code></td><td>Interactive: type SQL ending with <code>;</code> and press Enter. A statement can span several lines; the prompt changes to <code>-&gt;</code> until you type <code>;</code>.</td></tr>
+  <tr><td><code>.\run.bat -f examples\demo.sql</code></td><td><code>-f</code> = <b>file</b>: run every SQL statement in that file, print the results, then exit</td></tr>
+  <tr><td><code>.\run.bat -e "SHOW TABLES;"</code></td><td><code>-e</code> = <b>execute</b>: run this one piece of SQL and exit (the quotes keep it together)</td></tr>
+  <tr><td><code>.help</code>, <code>.tables</code>, <code>.databases</code>, <code>.schema t</code></td><td>Shell commands (they start with a dot and need no <code>;</code>): help, list tables, list databases, describe table <code>t</code></td></tr>
+  <tr><td><code>.timer off</code>, <code>.stats</code>, <code>.read file.sql</code></td><td>Hide timings; show disk/cache statistics; run a SQL file from inside the shell</td></tr>
+  <tr><td><code>.exit</code></td><td>Leave the shell</td></tr>
+</table>
+
+<h3><code>.\server.bat</code>: the web interface</h3>
+<p>Runs <code>build\minidb_server.exe --data data --web web --port 8081 --open</code>. Each option means:</p>
+<table>
+  <tr><th style="width:24%">Option</th><th>Meaning</th></tr>
+  <tr><td><code>--data data</code></td><td>Use the <code>data</code> folder as the database storage (the same one as the shell)</td></tr>
+  <tr><td><code>--web web</code></td><td>The web page files (HTML, CSS, JavaScript) are in the <code>web</code> folder</td></tr>
+  <tr><td><code>--port 8081</code></td><td>Listen on port 8081 (see the next box)</td></tr>
+  <tr><td><code>--open</code></td><td>Open the page in your default browser automatically</td></tr>
+</table>
+<p>The terminal then shows "MiniDB Studio is running at http://127.0.0.1:8081/". <b>Leave that terminal open</b>; closing it or pressing
+<b>Ctrl+C</b> stops the server. If the browser did not open, type the address yourself. To use another port: <code>.\server.bat --port 8090</code>
+and open <code>http://127.0.0.1:8090/</code>.</p>
+<div class="box"><b>What is a port, and why 8081?</b> A computer has 65,535 numbered "doors" called <b>ports</b>. A server program waits
+behind one door, and only one program can use a given door at a time. <code>http://127.0.0.1:8081/</code> means: use the HTTP protocol, go to
+<b>127.0.0.1</b> (a special address meaning "this computer", also called <i>localhost</i>), and knock on door <b>8081</b>. On this laptop another
+program (ApplicationWebServer) already uses the common port 8080, so MiniDB uses 8081 by default.</div>
+
+<h3>The other commands</h3>
+<table>
+  <tr><th style="width:30%">Command</th><th>What happens inside</th></tr>
+  <tr><td><code>.\bench.bat</code><br><code>.\bench.bat 200000 2000</code></td><td>Runs <code>build\minidb_bench.exe</code> inside the <code>benchmark_results</code> folder. The two optional numbers are the
+      row count (default 100,000) and the number of lookups (default 1,000). It builds a test table in <code>bench_data</code>, times index lookups against
+      full scans, prints a table, and saves <code>bench_results.csv</code>, which you can open in Excel to make charts for your report.</td></tr>
+  <tr><td><code>.\e2e.bat</code></td><td>Runs <code>node tests\e2e\browser_e2e.mjs</code>. Node.js starts the server on a temporary database, controls an invisible Chrome
+      window, types SQL, clicks Run, checks what the page shows, and saves screenshots in <code>build\e2e-screenshots</code>. Your <code>data</code> folder is not used.</td></tr>
+  <tr><td><code>.\docs\build_guide.bat</code></td><td>Rebuilds this PDF: Chrome opens <code>docs\guide\guide.html</code> invisibly and "prints" it to
+      <code>docs\MiniDBMS_Project_Guide.pdf</code></td></tr>
+  <tr><td><code>start docs\MiniDBMS_Project_Guide.pdf</code></td><td><code>start</code> opens a file with its default program (here, the PDF viewer)</td></tr>
+</table>
+
+<h3>Messages you may see, and what to do</h3>
+<table>
+  <tr><th style="width:38%">Message</th><th style="width:28%">Meaning</th><th>Fix</th></tr>
+  <tr><td>cannot listen on 127.0.0.1:8081 (is the port already in use?)</td><td>Another program, or a second MiniDB server, is using that port</td><td>Stop the other server (Ctrl+C in its terminal) or use <code>.\server.bat --port 8090</code></td></tr>
+  <tr><td>already open in another MiniDB program</td><td>The shell and the server (or two shells) want the same database</td><td>Close one: <code>.exit</code> in the shell or Ctrl+C in the server</td></tr>
+  <tr><td>minidb.exe not found - run build.bat first</td><td>The programs have not been built yet</td><td><code>.\build.bat</code></td></tr>
+  <tr><td>cannot open output file … .exe: Permission denied (during build)</td><td>Windows does not allow replacing a program that is running</td><td>Stop the shell/server, then build again</td></tr>
+  <tr><td>.\run.bat is not recognized …</td><td>The terminal is not in the project folder</td><td><code>cd C:\Users\Lenovo\OneDrive\Documents\miniDBMS</code></td></tr>
+  <tr><td>Browser: "Session expired — reload the page"</td><td>The server was restarted, so the page's security token is old</td><td>Press F5</td></tr>
+  <tr><td>Browser: "Disconnected — is minidb_server running?"</td><td>The server was stopped</td><td>Run <code>.\server.bat</code> again</td></tr>
+  <tr><td>Press any key to continue . . .</td><td>server.bat stopped because of an error</td><td>Read the message above it, then press a key</td></tr>
+</table>
+<p><b>Toolchain:</b> GCC 15.2 (MSYS2 MinGW-w64), CMake and Ninja, C++17. The executables are statically linked, so they run without extra DLLs.</p>
+
+<h2 style="break-before: page"><span class="num">A3.</span> Architecture: the layers</h2>
+<p>MiniDB is built in <b>layers</b>. Each layer only talks to the one below it, which is how real database systems such as PostgreSQL and SQLite are organised.</p>
+<figure>
+<svg viewBox="0 0 680 400" width="640" font-family="Segoe UI, Arial" font-size="12">
+  <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#15803d"/></marker></defs>
+  <g stroke="#15803d" stroke-width="1.3">
+    <rect x="20" y="10" width="300" height="46" rx="6" fill="#ecfdf3"/>
+    <rect x="360" y="10" width="300" height="46" rx="6" fill="#ecfdf3"/>
+    <rect x="20" y="86" width="640" height="46" rx="6" fill="#e0f2fe" stroke="#0369a1"/>
+    <rect x="20" y="162" width="200" height="74" rx="6" fill="#fff"/>
+    <rect x="240" y="162" width="200" height="74" rx="6" fill="#fff"/>
+    <rect x="460" y="162" width="200" height="74" rx="6" fill="#fff"/>
+    <rect x="20" y="266" width="310" height="50" rx="6" fill="#fff"/>
+    <rect x="350" y="266" width="310" height="50" rx="6" fill="#fff"/>
+    <rect x="20" y="346" width="640" height="44" rx="6" fill="#f1f5f9" stroke="#475569"/>
+  </g>
+  <g fill="#1d2733" text-anchor="middle">
+    <text x="170" y="30" font-weight="700">CLI shell  (minidb.exe)</text><text x="170" y="47" fill="#5b6776">src/cli/main.cpp</text>
+    <text x="510" y="30" font-weight="700">Web server + browser UI</text><text x="510" y="47" fill="#5b6776">src/server/, web/</text>
+    <text x="340" y="106" font-weight="700">Workspace: CREATE/USE/SHOW/DROP DATABASE; picks the current Database</text>
+    <text x="340" y="123" fill="#5b6776">src/engine/workspace.cpp</text>
+    <text x="120" y="183" font-weight="700">SQL front end</text><text x="120" y="200">lexer → parser → AST</text><text x="120" y="217" fill="#5b6776">src/sql/</text>
+    <text x="340" y="183" font-weight="700">Database / Executor</text><text x="340" y="200">runs statements, constraints</text><text x="340" y="217" fill="#5b6776">engine/database.cpp</text>
+    <text x="560" y="183" font-weight="700">Planner + Catalog</text><text x="560" y="200">index or scan? schemas</text><text x="560" y="217" fill="#5b6776">planner.cpp, catalog.cpp</text>
+    <text x="175" y="286" font-weight="700">HeapFile (.tbl): table rows</text><text x="175" y="304" fill="#5b6776">slotted pages · storage/heap_file.cpp</text>
+    <text x="505" y="286" font-weight="700">BPlusTree (.idx): indexes</text><text x="505" y="304" fill="#5b6776">index/btree.cpp</text>
+    <text x="340" y="366" font-weight="700">Pager: 4 KB pages + LRU buffer cache  (storage/pager.cpp)</text>
+    <text x="340" y="382" fill="#475569">reads/writes the files on disk</text>
+  </g>
+  <g stroke="#15803d" stroke-width="1.5" marker-end="url(#ar)">
+    <line x1="170" y1="56" x2="170" y2="84"/><line x1="510" y1="56" x2="510" y2="84"/>
+    <line x1="340" y1="132" x2="340" y2="160"/><line x1="220" y1="199" x2="238" y2="199"/><line x1="460" y1="199" x2="442" y2="199"/>
+    <line x1="300" y1="236" x2="200" y2="264"/><line x1="380" y1="236" x2="480" y2="264"/>
+    <line x1="175" y1="316" x2="175" y2="344"/><line x1="505" y1="316" x2="505" y2="344"/>
+  </g>
+</svg>
+<figcaption>Figure 1: MiniDB layers. Arrows show "calls into". The bottom layers know nothing about SQL.</figcaption>
+</figure>
+<table>
+  <tr><th style="width:22%">Layer</th><th>Responsibility</th></tr>
+  <tr><td>Interfaces</td><td>Read the user's SQL (keyboard or browser) and display results. They contain no database logic.</td></tr>
+  <tr><td>Workspace</td><td>Manages several databases (folders) and forwards each statement to the current one</td></tr>
+  <tr><td>SQL front end</td><td>Turns SQL text into a tree of C++ objects (the AST) and reports syntax errors with positions</td></tr>
+  <tr><td>Executor</td><td>Carries out each statement: checks types and constraints, and keeps indexes in sync with tables</td></tr>
+  <tr><td>Planner and catalog</td><td>The planner decides how to find rows. The catalog remembers which tables, columns and indexes exist.</td></tr>
+  <tr><td>Heap file / B+ tree</td><td>File formats for table rows and for indexes</td></tr>
+  <tr><td>Pager</td><td>Splits files into 4 KB pages and caches recently used pages in memory</td></tr>
+</table>
+
+<h2><span class="num">A4.</span> Life of a query (step-by-step trace)</h2>
+<p>This is exactly what happens when you run <code>SELECT name FROM students WHERE roll_no = 102;</code> on a table whose primary key is <code>roll_no</code>.</p>
+<ol>
+  <li><b>Lexer</b> (<code>sql/lexer.cpp</code>) splits the text into tokens:
+      <code>select</code> <code>name</code> <code>from</code> <code>students</code> <code>where</code> <code>roll_no</code> <code>=</code> <code>102</code> <code>;</code>.
+      Identifiers are lower-cased, so SQL is case-insensitive.</li>
+  <li><b>Parser</b> (<code>sql/parser.cpp</code>) checks the grammar and builds an AST:
+<pre>SelectStmt { table = "students", items = [ name ],
+             where = Binary( =, Column(roll_no), Literal(102) ) }</pre></li>
+  <li><b>Workspace</b> sees this is not a database-level command and passes it to the current <code>Database</code>.</li>
+  <li><b>Binding:</b> the executor looks up <code>roll_no</code> in the table schema and records that it is column 0. Unknown columns produce an error here.</li>
+  <li><b>Planner</b> (<code>engine/planner.cpp</code>) sees "column = integer constant" on an indexed column. It is an equality on a unique
+      index (score 4, the best possible), so it chooses <b>INDEX LOOKUP using pk_students (roll_no = 102)</b>.</li>
+  <li><b>B+ tree search:</b> it starts at the root page and descends (2–3 pages for 100k rows) to the leaf that holds key 102, which gives a
+      <b>RowId</b> = (page 5, slot 3), for example.</li>
+  <li><b>Heap file</b> reads page 5 through the <b>Pager</b>. If the page is in the buffer cache, there is no disk read. The slot directory says where the row's bytes are.</li>
+  <li><b>Record decoding</b> turns the bytes back into values: <code>[102, 'Diya', 'IT', 9.1]</code>.</li>
+  <li><b>Filter and project:</b> the WHERE clause is re-checked (always done, for safety), then only the <code>name</code> column is kept.</li>
+  <li><b>Result:</b> a <code>QueryResult</code> object holds the columns, rows, time, "rows examined = 1" and the access path. The shell prints it
+      as a table; the web server converts it to JSON for the browser.</li>
+</ol>
+<div class="box"><b>Key point for the viva:</b> without the index, step 6 would be replaced by reading <i>every</i> page of the table (a
+<b>full table scan</b>). On 100,000 rows that took about 16.8 ms, compared with 0.008 ms using the B+ tree, roughly 2000 times slower.</div>
+
+<h2><span class="num">A5.</span> Storage: pages, buffer cache, slotted pages</h2>
+<h3>Why pages?</h3>
+<p>Disks read and write in blocks, not single bytes. MiniDB therefore divides every file into fixed <b>4096-byte pages</b> (page 0, page 1, …).
+Page <i>n</i> starts at byte <i>n × 4096</i>. The <b>Pager</b> class is the only code that touches the disk.</p>
+<h3>Buffer cache (LRU)</h3>
+<p>Reading from disk is slow, so the Pager keeps recently used pages in memory (up to 1024 pages per table file, 512 per index). It uses
+<b>LRU (Least Recently Used)</b> replacement: when the cache is full, the page untouched for the longest time is evicted. Changed pages are
+marked <b>dirty</b> and written back to disk when evicted or when the statement finishes (<code>flush()</code>).
+The shell's <code>.stats</code> command and the web statistics panel show disk reads, writes and the cache hit ratio.</p>
+<h3>Slotted page layout (heap file)</h3>
+<figure>
+<svg viewBox="0 0 680 120" width="640" font-family="Segoe UI, Arial" font-size="11.5">
+  <rect x="10" y="20" width="660" height="54" fill="#fff" stroke="#1d2733"/>
+  <rect x="10" y="20" width="80" height="54" fill="#e0f2fe" stroke="#0369a1"/>
+  <rect x="90" y="20" width="150" height="54" fill="#ecfdf3" stroke="#15803d"/>
+  <rect x="240" y="20" width="190" height="54" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="4 3"/>
+  <rect x="430" y="20" width="70" height="54" fill="#fef3c7" stroke="#b45309"/>
+  <rect x="500" y="20" width="90" height="54" fill="#fef3c7" stroke="#b45309"/>
+  <rect x="590" y="20" width="80" height="54" fill="#fef3c7" stroke="#b45309"/>
+  <g text-anchor="middle" fill="#1d2733">
+    <text x="50" y="42">header</text><text x="50" y="58" font-size="10">count, start</text>
+    <text x="165" y="42">slot directory</text><text x="165" y="58" font-size="10">(offset, length) × n</text>
+    <text x="335" y="50">free space</text>
+    <text x="465" y="50">row 2</text><text x="545" y="50">row 1</text><text x="630" y="50">row 0</text>
+    <text x="165" y="96" fill="#15803d">grows →</text><text x="545" y="96" fill="#b45309">← rows grow from the end</text>
+    <text x="10" y="14" text-anchor="start" font-size="10" fill="#5b6776">byte 0</text><text x="670" y="14" text-anchor="end" font-size="10" fill="#5b6776">byte 4095</text>
+  </g>
+</svg>
+<figcaption>Figure 2: A slotted page. The slot directory and the rows grow towards each other.</figcaption>
+</figure>
+<ul>
+  <li>Each slot stores the <b>offset and length</b> of one row. A deleted row gets length 0, and its slot can be reused.</li>
+  <li>A row is identified by its <b>RowId = (page number, slot number)</b>. Indexes store RowIds.</li>
+  <li><b>Compaction:</b> when a page has enough total free space but it is in pieces, the rows are moved together. Slot numbers do not
+      change, so RowIds stay valid. This is the main reason slotted pages are used.</li>
+  <li><b>Update:</b> if the new row fits, it stays in the same slot. If it no longer fits in the page, it moves to another page and the executor updates every index.</li>
+  <li>Page 0 of each <code>.tbl</code> file is a header holding a magic number (<code>MDBHEAP1</code>), the row count and the page used for the next insert.</li>
+</ul>
+<h3>Row (record) format</h3>
+<pre>[ NULL bitmap: 1 bit per column ][ INT: 8 bytes ][ DOUBLE: 8 bytes ][ TEXT: 2-byte length + characters ] ...
+Example: (102, 'Diya', NULL) -> bitmap 00000100 | 102 as 8 bytes | 0004 'Diya'   (NULL takes no space)</pre>
+<p>This is a <b>variable-length record</b> format. The bitmap records which columns are NULL, so NULL values use no space.</p>
+
+<h2><span class="num">A6.</span> The B+ tree index</h2>
+<p>A <b>B+ tree</b> is a balanced search tree designed for disks: each node is one page and holds <b>many</b> keys, so the tree stays very
+shallow. Search, insert and delete all cost O(log<sub>F</sub> N) page reads, where F is the fan-out.</p>
+<figure>
+<svg viewBox="0 0 680 190" width="620" font-family="Consolas, monospace" font-size="12">
+  <g stroke="#15803d" stroke-width="1.3" fill="#ecfdf3">
+    <rect x="270" y="10" width="140" height="34" rx="4"/>
+    <rect x="90" y="80" width="140" height="34" rx="4"/><rect x="450" y="80" width="140" height="34" rx="4"/>
+  </g>
+  <g stroke="#b45309" stroke-width="1.2" fill="#fef3c7">
+    <rect x="10" y="146" width="120" height="34" rx="4"/><rect x="150" y="146" width="120" height="34" rx="4"/>
+    <rect x="290" y="146" width="110" height="34" rx="4"/><rect x="420" y="146" width="110" height="34" rx="4"/><rect x="550" y="146" width="120" height="34" rx="4"/>
+  </g>
+  <g text-anchor="middle" fill="#1d2733">
+    <text x="340" y="32">[ 50 ]</text>
+    <text x="160" y="102">[ 20 | 35 ]</text><text x="520" y="102">[ 70 | 90 ]</text>
+    <text x="70" y="168">5 10 15</text><text x="210" y="168">20 25 30</text><text x="345" y="168">35 40</text><text x="475" y="168">50 60</text><text x="610" y="168">70 80 ...</text>
+  </g>
+  <g stroke="#15803d" stroke-width="1.2" fill="none">
+    <line x1="300" y1="44" x2="170" y2="80"/><line x1="380" y1="44" x2="510" y2="80"/>
+    <line x1="110" y1="114" x2="70" y2="146"/><line x1="160" y1="114" x2="210" y2="146"/><line x1="210" y1="114" x2="345" y2="146"/>
+    <line x1="480" y1="114" x2="475" y2="146"/><line x1="560" y1="114" x2="610" y2="146"/>
+  </g>
+  <g stroke="#b45309" stroke-width="1.2" marker-end="url(#ar)">
+    <line x1="130" y1="163" x2="148" y2="163"/><line x1="270" y1="163" x2="288" y2="163"/><line x1="400" y1="163" x2="418" y2="163"/><line x1="530" y1="163" x2="548" y2="163"/>
+  </g>
+</svg>
+<figcaption>Figure 3: A small B+ tree (green: internal nodes, yellow: leaves). Data entries live only in the leaves,
+which are linked left to right so range queries can walk along them.</figcaption>
+</figure>
+<h3>MiniDB's B+ tree in numbers</h3>
+<table>
+  <tr><th style="width:42%">Property</th><th>Value and why</th></tr>
+  <tr><td>Entry in a leaf</td><td>(key: 8-byte integer, RowId: 8 bytes) = 16 bytes</td></tr>
+  <tr><td>Max entries per leaf page</td><td>255 = (4096 − 16-byte header) ÷ 16</td></tr>
+  <tr><td>Max keys per internal page</td><td>203 keys + 204 child page numbers</td></tr>
+  <tr><td>Minimum fill (except the root)</td><td>Leaf ≥ 128 entries, internal node ≥ 101 keys (about half full)</td></tr>
+  <tr><td>Capacity by height</td><td>Height 2: up to 204 × 255 ≈ 52,000 keys. Height 3: up to about 10.6 million keys.</td></tr>
+  <tr><td>Measured</td><td>100,000 random keys → height <b>3</b>, 534 pages (2.1 MB)</td></tr>
+</table>
+<h3>Operations</h3>
+<ul>
+  <li><b>Search:</b> at each internal node, choose the child whose key range contains the key, until you reach a leaf.</li>
+  <li><b>Insert:</b> put the entry into the correct leaf in sorted order. If the leaf now has 256 entries, <b>split</b> it into two halves
+      and push the first key of the right half up to the parent as a separator. Splits can travel up; if the root splits, the tree grows one level taller.</li>
+  <li><b>Delete:</b> remove the entry from its leaf. If the leaf falls below half full, first try to <b>borrow</b> an entry from a sibling.
+      If both siblings are at the minimum, <b>merge</b> the two nodes and remove a separator from the parent. If the root ends up with a single
+      child, the tree shrinks one level. Freed pages go onto a <b>free list</b> and are reused.</li>
+  <li><b>Range scan</b> (<code>WHERE id BETWEEN 10 AND 20</code>): find the leaf for 10, then follow the leaf links to the right until passing 20.</li>
+  <li><b>Duplicate keys:</b> entries are ordered by the pair (key, RowId), which is always unique. One tree therefore supports both unique and non-unique indexes.</li>
+</ul>
+<div class="box"><b>B-tree vs. B+ tree (a common viva question):</b> in a B-tree, data can be stored in internal nodes too. In a B+ tree,
+all data is in the leaves and the leaves are linked. That gives internal nodes more room for keys (higher fan-out, shallower tree) and
+makes range scans fast.</div>
+
+<h2><span class="num">A7.</span> SQL front end: lexer and parser</h2>
+<p>The <b>lexer</b> turns characters into tokens: identifiers, numbers, <code>'strings'</code> (with <code>''</code> as an escaped quote),
+symbols such as <code>&lt;=</code>, and <code>--</code> comments. The <b>parser</b> is a hand-written <b>recursive-descent</b> parser: one C++ function per grammar
+rule. It builds an <b>AST (Abstract Syntax Tree)</b>, a tree of C++ structs such as <code>SelectStmt</code> and <code>Expr</code>.</p>
+<p>Operator precedence is handled by layering the functions. Lower layers bind tighter:</p>
+<pre>parseOr        →  a OR b                       (lowest precedence)
+ parseAnd      →  a AND b
+  parseNot     →  NOT a
+   parseComparison → a = b, a &lt; b, a IS NULL, a BETWEEN x AND y
+    parseAdditive  → a + b, a - b
+     parseMultiplicative → a * b, a / b
+      parseUnary   → -a
+       parsePrimary → number, 'text', NULL, column, ( expression )   (highest)</pre>
+<p>So <code>a = 1 OR b = 2 AND c = 3</code> is read as <code>a = 1 OR (b = 2 AND c = 3)</code>. Errors give the position, for example
+<code>Syntax error at position 0 near 'selec': expected a statement</code>.</p>
+
+<h2><span class="num">A8.</span> Query execution and the planner</h2>
+<h3>Catalog</h3>
+<p><code>catalog.dat</code> is a small text file listing every table, its columns (type, PRIMARY KEY, NOT NULL, UNIQUE) and every index. It is
+the database's <b>data dictionary</b>, and it is saved safely by writing a temporary file and then renaming it.</p>
+<h3>How statements are executed safely</h3>
+<ul>
+  <li><b>INSERT</b> runs in three phases: (1) evaluate and type-check all rows and encode them, (2) check UNIQUE and PRIMARY KEY for all rows,
+      and only then (3) write. If the 3rd row of a 3-row INSERT is a duplicate, <i>nothing</i> is inserted.</li>
+  <li><b>UPDATE</b> first collects the matching rows (it never changes data while scanning), then computes the new values from the <i>old</i> row,
+      then checks uniqueness against the <i>final</i> state, so <code>UPDATE t SET id = id + 1</code> works. Finally it writes the rows and updates the indexes.</li>
+  <li><b>DELETE</b> collects the matching rows, then removes each one from every index and from the heap file.</li>
+  <li>Every changing statement <b>flushes</b> its pages to disk before returning (autocommit).</li>
+</ul>
+<h3>NULL and three-valued logic</h3>
+<p>In SQL a comparison with NULL is neither true nor false; it is <b>UNKNOWN</b>. <code>WHERE age &gt; 20</code> skips rows where age is
+NULL, and <code>age = NULL</code> never matches; you must use <code>IS NULL</code>. MiniDB implements the full truth tables for AND, OR and NOT.</p>
+<h3>The planner (rule-based)</h3>
+<p>The planner reads the AND-ed conditions of the WHERE clause and looks for <code>column op integer-constant</code> on an indexed column.
+It combines the bounds (for example <code>id &gt;= 10 AND id &lt; 20</code>) and picks the best index by these rules:</p>
+<table>
+  <tr><th>Score</th><th>Situation</th><th>Plan</th></tr>
+  <tr><td>4</td><td>equality on a unique index (<code>id = 5</code>)</td><td>INDEX LOOKUP: at most one row</td></tr>
+  <tr><td>3</td><td>equality on a non-unique index</td><td>INDEX LOOKUP</td></tr>
+  <tr><td>2</td><td>range with both ends (<code>BETWEEN</code>)</td><td>INDEX RANGE SCAN</td></tr>
+  <tr><td>1</td><td>one-sided range (<code>id &gt; 100</code>)</td><td>INDEX RANGE SCAN</td></tr>
+  <tr><td>–</td><td>anything else (OR, no index, text column)</td><td>FULL TABLE SCAN</td></tr>
+</table>
+<p>The full WHERE clause is always checked again on every row, so the plan only changes <b>speed</b>, never the <b>answer</b>. Run
+<code>EXPLAIN SELECT …</code> to see the plan.</p>
+
+<h2><span class="num">A9.</span> Multiple databases and the folder lock</h2>
+<p>MiniDB stores each database as a <b>folder</b>, which is also how MySQL does it.</p>
+<pre>data\                     ← database "main" (the default; it cannot be dropped)
+  catalog.dat  students.tbl  pk_students.idx  .lock
+  college\                ← created by:  CREATE DATABASE college;
+    .minidb_database      ← marker: "this folder is a database"
+    catalog.dat  courses.tbl  pk_courses.idx  .lock</pre>
+<table>
+  <tr><th style="width:38%">Command</th><th>What happens inside</th></tr>
+  <tr><td><code>CREATE DATABASE college;</code></td><td>Creates the folder <code>data\college\</code> and its marker file</td></tr>
+  <tr><td><code>USE college;</code></td><td>Opens a new <code>Database</code> on that folder, then closes the old one. If opening fails, you stay in the old database.</td></tr>
+  <tr><td><code>SHOW DATABASES;</code></td><td>Lists <code>main</code> plus every sub-folder with the marker, and stars the current one</td></tr>
+  <tr><td><code>DROP DATABASE college;</code></td><td>Checks that no other program is using it, then <b>renames</b> the folder away and deletes it. If the
+      folder is in use, the rename fails and <i>nothing</i> is deleted (all-or-nothing). If it was current, you return to <code>main</code>.</td></tr>
+</table>
+<h3>Which database is active? (one source of truth)</h3>
+<ul>
+  <li><b>The server decides and remembers.</b> The web server stores the active database's name in <code>data\.minidb_selected</code>
+      every time it changes. After a restart it reopens that database, but only after checking that the name is valid, the database still
+      exists, and no other program is using it. Otherwise it uses <code>main</code> and prints why.</li>
+  <li><b>Every request names its database.</b> The dashboard sends the name it is showing with every request. The server validates it
+      and switches <i>before</i> running anything, so a query can never run in a different database than the one on screen, even if
+      another browser tab switched databases. If that database was dropped or is locked, nothing runs and the page shows a clear error.</li>
+  <li><b>The page only mirrors the server.</b> It asks the server which database is active, and adopts the database each response reports.</li>
+  <li>The text shell always starts in <code>main</code> (like a MySQL client) and does not change what the server remembers.</li>
+</ul>
+<p><b>Data folder location:</b> if you don't name a folder, both programs use <code>&lt;project&gt;\data</code>, found from where the
+<code>.exe</code> file is. Starting a program from another folder therefore never creates a new, empty database by accident.</p>
+<p><b>The folder lock:</b> while a program has a database open, it holds the file <code>.lock</code> exclusively. A second program (for example
+the shell while the web server is running) gets a clear error instead of corrupting data. Without the lock, both programs would cache
+pages independently and overwrite each other's changes. The operating system releases the lock automatically when the program exits.</p>
+
+<h2><span class="num">A10.</span> The web interface (MiniDB Studio)</h2>
+<figure><img src="images/studio-results.png" style="width:100%">
+<figcaption>Figure 4: MiniDB Studio. SQL editor with syntax highlighting, results, metrics, tables sidebar, statistics and history.</figcaption></figure>
+<p><b>How it connects:</b> <code>minidb_server.exe</code> is a small HTTP server written in C++ (Windows sockets) that links the same engine
+library. The browser sends SQL as JSON, and the server runs it through <code>Workspace</code> and the engine, then returns the results as JSON.
+There is no other database or framework involved.</p>
+<table>
+  <tr><th style="width:36%">API endpoint</th><th>Returns</th></tr>
+  <tr><td><code>POST /api/query</code> <span class="small">{"sql": "…", "database": "college"}</span></td><td>Switches to the named database (after
+      validating it), then for every statement returns columns, rows, time, rows examined, access path, or an error. Other endpoints take <code>?database=</code>.</td></tr>
+  <tr><td><code>GET /api/tables</code>, <code>/api/schema?table=t</code></td><td>Tables with row counts, and the columns and indexes of one table</td></tr>
+  <tr><td><code>GET /api/stats</code>, <code>/api/databases</code></td><td>Statistics, and the list of databases with the current one</td></tr>
+</table>
+<h3>Security measures (be ready to explain these)</h3>
+<ul>
+  <li><b>127.0.0.1 only:</b> other computers on the network cannot connect.</li>
+  <li><b>Session token:</b> a random 128-bit secret is created at every start and placed in the page. Every API call must send it in an
+      <code>X-MiniDB-Token</code> header. Other websites cannot read the page (same-origin policy), so they cannot learn the token. This blocks <b>CSRF</b>.</li>
+  <li><b>Host and Origin checks</b> block <b>DNS rebinding</b> and cross-site requests.</li>
+  <li><b>Content-Security-Policy:</b> the page may only load its own scripts and styles, and has no inline scripts. This blocks <b>XSS</b>.</li>
+  <li><b>Data shown as text:</b> database values are inserted with <code>textContent</code>, never as HTML, so a value like
+      <code>&lt;script&gt;</code> is displayed, not executed.</li>
+  <li><b>Whitelist and limits:</b> only 3 static files can be served, requests are size-limited, and sockets time out.</li>
+</ul>
+
+<h2><span class="num">A11.</span> Testing and benchmark results</h2>
+<table>
+  <tr><th style="width:20%">Test suite</th><th style="width:10%">Tests</th><th>What it proves</th></tr>
+  <tr><td>test_storage</td><td>6</td><td>Value comparison, row encoding, pager eviction and persistence, heap operations; 20,000 random operations checked against a simple model</td></tr>
+  <tr><td>test_btree</td><td>7</td><td>Splits, merges, duplicates, ranges, persistence, page reuse; randomized tests against <code>std::set</code> with a full structural check</td></tr>
+  <tr><td>test_parser</td><td>8</td><td>Every statement type, precedence, error messages</td></tr>
+  <tr><td>test_engine</td><td>10</td><td>Full SQL behaviour, NULL logic, constraints, index vs. scan giving identical answers, persistence, lock</td></tr>
+  <tr><td>test_workspace</td><td>16</td><td>CREATE/USE/SHOW/DROP DATABASE, isolation of same-named tables, persistence after restart, safe DROP, saved selection and its validation</td></tr>
+  <tr><td>test_server</td><td>11</td><td>JSON, HTTP parsing, all security checks, real SQL through the API, per-request database selection, restart</td></tr>
+  <tr><td>browser test</td><td>54 checks</td><td>Headless Chrome types SQL, clicks Run and reads the displayed rows; restarts the server, refreshes the page, simulates a second tab and a dropped database; then the CLI reads the same data back from disk</td></tr>
+</table>
+<p><b>Benchmark</b> (100,000 rows, inserted in random order, on this laptop):</p>
+<table>
+  <tr><th>Operation</th><th>Average time</th><th>Rows read</th></tr>
+  <tr><td>Point lookup with the B+ tree (<code>id = k</code>)</td><td><b>0.008 ms</b></td><td>1</td></tr>
+  <tr><td>Same lookup with a full table scan</td><td>16.8 ms</td><td>100,000</td></tr>
+  <tr><td>1000-key range COUNT using the index</td><td>1.2 ms</td><td>1,000</td></tr>
+  <tr><td>1000-key range COUNT using a full scan</td><td>18.2 ms</td><td>100,000</td></tr>
+  <tr><td>CREATE INDEX on 100,000 rows</td><td>259 ms</td><td>100,000</td></tr>
+  <tr><td>Bulk INSERT (500 rows per statement)</td><td colspan="2">about 109,000 rows per second</td></tr>
+</table>
+<p>The index made point lookups about <b>2000× faster</b>. Range queries gain less (about 15×) because the index is <b>non-clustered</b>: rows that are
+next to each other in the index are spread over many heap pages (about 150 pages for 1000 keys).</p>
+
+<h2><span class="num">A12.</span> Limitations and future work</h2>
+<table>
+  <tr><th style="width:38%">Limitation</th><th>How a full DBMS solves it (future work)</th></tr>
+  <tr><td>No transactions (BEGIN/COMMIT/ROLLBACK)</td><td>Write-ahead log (WAL) and undo/redo recovery, such as the ARIES algorithm</td></tr>
+  <tr><td>A crash in the middle of a write can corrupt files</td><td>WAL plus checkpoints; <code>fsync</code></td></tr>
+  <tr><td>One program per database, one request at a time</td><td>Concurrency control: locking (2PL) or MVCC</td></tr>
+  <tr><td>No JOIN or GROUP BY</td><td>Join algorithms (nested loop, hash join, sort-merge join) and hash aggregation</td></tr>
+  <tr><td>Indexes only on INT columns</td><td>Variable-length keys in B+ tree pages (for TEXT)</td></tr>
+  <tr><td>Rule-based planner</td><td>Cost-based optimizer using table statistics (histograms)</td></tr>
+  <tr><td>Space freed by DELETE is reused slowly</td><td>Free-space map, VACUUM</td></tr>
+  <tr><td>Row limited to about 4 KB</td><td>Overflow pages (PostgreSQL calls this TOAST)</td></tr>
+</table>
+
+<h2><span class="num">A13.</span> Source-code map</h2>
+<p class="small">Suggested reading order for the code: value.h → pager → heap_file → btree → lexer/parser → database.cpp → planner → workspace → server.</p>
+<table>
+  <tr><th style="width:36%">File</th><th>Read it to understand…</th></tr>
+  <tr><td><code>src/common/value.h/.cpp</code></td><td>How a SQL value (NULL/INT/DOUBLE/TEXT) is represented: <code>std::variant</code></td></tr>
+  <tr><td><code>src/storage/pager.cpp</code></td><td>Pages, LRU cache, dirty pages, flush</td></tr>
+  <tr><td><code>src/storage/heap_file.cpp</code></td><td>Slotted pages, insert, update, compaction, scan</td></tr>
+  <tr><td><code>src/storage/record.cpp</code>, <code>dir_lock.cpp</code></td><td>Row encoding and the NULL bitmap; the exclusive folder lock</td></tr>
+  <tr><td><code>src/index/btree.cpp</code></td><td>The whole B+ tree: insert/split, erase/borrow/merge, range scan, verify</td></tr>
+  <tr><td><code>src/sql/lexer.cpp, parser.cpp, ast.h</code></td><td>Tokens, recursive descent, AST</td></tr>
+  <tr><td><code>src/engine/database.cpp</code></td><td>The executor: every statement</td></tr>
+  <tr><td><code>src/engine/planner.cpp</code>, <code>expression.cpp</code></td><td>Index selection rules; WHERE evaluation and three-valued logic</td></tr>
+  <tr><td><code>src/engine/workspace.cpp</code>, <code>src/common/paths.cpp</code></td><td>Multiple databases, safe DROP, the remembered selection; finding the default data folder</td></tr>
+  <tr><td><code>src/server/*.cpp</code>, <code>web/*</code></td><td>HTTP server, JSON API, security, and the dashboard</td></tr>
+  <tr><td><code>tests/*.cpp</code>, <code>bench/*.cpp</code></td><td>How correctness and speed are proved</td></tr>
+</table>
+
+<h2><span class="num">A14.</span> Git and GitHub</h2>
+<p><b>Git</b> records the history of your project: every <i>commit</i> is a saved snapshot of all files, with a message saying what changed.
+<b>GitHub</b> is a website that stores a copy of that history online, so it is backed up, you can show it to examiners or employers,
+and you can work from another computer. MiniDBMS is in a <b>private</b> GitHub repository named <code>MiniDBMS</code>.</p>
+<table>
+  <tr><th style="width:38%">Command (in the project folder)</th><th>What it does</th></tr>
+  <tr><td><code>git status</code></td><td>Shows which files changed since the last commit</td></tr>
+  <tr><td><code>git add .</code></td><td>Marks all changed files to be included in the next commit ("staging")</td></tr>
+  <tr><td><code>git commit -m "Add GROUP BY"</code></td><td>Saves a snapshot with a short message describing the change</td></tr>
+  <tr><td><code>git push</code></td><td>Uploads your new commits to GitHub</td></tr>
+  <tr><td><code>git log --oneline</code></td><td>Lists the history of commits</td></tr>
+  <tr><td><code>git pull</code></td><td>Downloads commits made elsewhere (for example on another PC)</td></tr>
+</table>
+<p><b>What is not uploaded:</b> the <code>.gitignore</code> file excludes <code>build\</code> (it can be rebuilt with <code>build.bat</code>),
+<code>data\</code> (your own databases stay on your PC), and benchmark output. After cloning the project on another PC, run
+<code>build.bat</code> to create the programs again.</p>
+<div class="box"><b>Daily habit:</b> after each working change, run <code>build.bat</code> (tests must pass), then <code>git add .</code>,
+<code>git commit -m "what you changed"</code>, <code>git push</code>. Small, frequent commits make it easy to undo a mistake.</div>
+
+<!-- ============================================================ PART B -->
+<h1>Part B: Concept dictionary</h1>
+
+<h2><span class="num">B1.</span> How to read the dictionary</h2>
+<p>Every important word used in this project is explained here in plain language. The third column says <b>where you can see it</b> in MiniDB,
+so you can connect each idea to something real. Read one group at a time; you don't need to memorise everything at once.
+Part C tells you in which order to study them.</p>
+
+<h2><span class="num">B2.</span> Computer and tool basics</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Source code</td><td>Instructions written by people in a programming language (for example C++). The computer cannot run it directly.</td><td>The <code>.cpp</code> and <code>.h</code> files in <code>src\</code></td></tr>
+  <tr><td>Compiler</td><td>A program that translates source code into machine code the processor can run</td><td>GCC 15 (<code>g++</code>) from MSYS2</td></tr>
+  <tr><td>Linker</td><td>Joins the compiled pieces (object files and libraries) into one runnable program</td><td>Runs inside <code>cmake --build</code></td></tr>
+  <tr><td>Executable (.exe)</td><td>A finished program file that Windows can run</td><td><code>minidb.exe</code>, <code>minidb_server.exe</code></td></tr>
+  <tr><td>Build</td><td>The whole process of turning source code into executables (compile + link)</td><td><code>build.bat</code></td></tr>
+  <tr><td>Build system (CMake, Ninja)</td><td>CMake reads a recipe that says which files make which programs; Ninja runs the compiler commands quickly and only rebuilds what changed</td><td><code>CMakeLists.txt</code></td></tr>
+  <tr><td>Library</td><td>A reusable package of compiled code that several programs link to</td><td><code>minidb_core</code> (the engine), <code>minidb_web</code></td></tr>
+  <tr><td>Header file (.h)</td><td>Declares what a piece of code offers (class and function names) so other files can use it</td><td><code>database.h</code>, <code>btree.h</code></td></tr>
+  <tr><td>Static linking</td><td>Copying library code into the .exe so it needs no extra DLL files to run</td><td><code>-static</code> option in CMake</td></tr>
+  <tr><td>Terminal / command line</td><td>A text window where you type commands instead of clicking</td><td>VS Code terminal (PowerShell)</td></tr>
+  <tr><td>Batch file (.bat)</td><td>A text file containing a list of Windows commands that run in order</td><td><code>build.bat</code>, <code>run.bat</code>, <code>server.bat</code></td></tr>
+  <tr><td>Path</td><td>The address of a file or folder, for example <code>C:\Users\…\miniDBMS\data</code>. A <i>relative</i> path starts from the current folder.</td><td>The data folder, <code>--data</code> option</td></tr>
+  <tr><td>Working directory</td><td>The folder a program is "standing in"; relative paths are resolved from it</td><td>Why the default data folder is found from the .exe location</td></tr>
+  <tr><td>Process</td><td>A running program. One .exe can run as several processes.</td><td>The shell and the server are separate processes</td></tr>
+  <tr><td>Command-line argument / option</td><td>Extra words after a command that change its behaviour</td><td><code>-f file.sql</code>, <code>--port 8081</code></td></tr>
+</table>
+
+<h2><span class="num">B3.</span> C++ programming</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Variable and type</td><td>A named place in memory holding a value; its type (int, double, string…) says what kind of value</td><td>Everywhere</td></tr>
+  <tr><td>Function</td><td>A named block of code that does one job and can be called again and again</td><td><code>parseSql()</code>, <code>serializeRow()</code></td></tr>
+  <tr><td>Class and object</td><td>A class is a blueprint that bundles data and functions; an object is one thing built from it</td><td><code>class Pager</code>, <code>class BPlusTree</code></td></tr>
+  <tr><td>Constructor / destructor</td><td>Code that runs automatically when an object is created / destroyed</td><td>Pager flushes pages in its destructor</td></tr>
+  <tr><td>RAII</td><td>"Resource Acquisition Is Initialization": an object owns a resource (file, lock) and releases it automatically in its destructor</td><td><code>DirectoryLock</code> releases the folder lock</td></tr>
+  <tr><td>Pointer and reference</td><td>Ways to refer to an object that lives elsewhere in memory without copying it</td><td><code>Database&amp;</code> parameters</td></tr>
+  <tr><td>Smart pointer (<code>unique_ptr</code>)</td><td>A pointer that owns its object and deletes it automatically; prevents memory leaks</td><td>Database owns each table's <code>HeapFile</code></td></tr>
+  <tr><td>Namespace</td><td>A named group that prevents name clashes between libraries</td><td><code>minidb::</code>, <code>minidb::web::</code></td></tr>
+  <tr><td>STL containers</td><td>Ready-made data structures: <code>vector</code> (growable array), <code>map</code> (sorted key→value), <code>unordered_map</code> (hash table), <code>list</code> (linked list), <code>set</code></td><td>LRU cache = <code>list</code> + <code>unordered_map</code></td></tr>
+  <tr><td><code>std::variant</code></td><td>A value that can hold exactly one of several types</td><td><code>Value</code> = NULL / INT / DOUBLE / TEXT; <code>Statement</code></td></tr>
+  <tr><td><code>std::optional</code></td><td>A value that may be present or absent</td><td>Range bounds in the B+ tree</td></tr>
+  <tr><td>Lambda / <code>std::function</code></td><td>A small unnamed function written inline, which can be passed around like data</td><td>Callbacks in <code>scan()</code> and <code>scanRange()</code></td></tr>
+  <tr><td>Exception</td><td>A way to report an error: <code>throw</code> stops normal flow and <code>catch</code> handles it higher up</td><td><code>DbError</code> for every user-visible error</td></tr>
+  <tr><td>Template</td><td>Code written once that works for many types</td><td><code>rd&lt;T&gt;()</code>/<code>wr&lt;T&gt;()</code> in <code>btree.cpp</code></td></tr>
+  <tr><td>Binary file I/O</td><td>Reading and writing raw bytes at chosen positions in a file (<code>seekg</code>, <code>read</code>, <code>write</code>)</td><td><code>pager.cpp</code></td></tr>
+  <tr><td><code>memcpy</code></td><td>Copies raw bytes from one place to another; the safe way to turn values into bytes and back</td><td>Record encoding, page layouts</td></tr>
+  <tr><td>Undefined behaviour</td><td>Code whose result the C++ standard doesn't define (for example reading freed memory); it may work by luck and then crash</td><td>Fixed a "dangling reference" warning in the tests</td></tr>
+  <tr><td>Big-O notation</td><td>Describes how running time grows with input size: O(N) grows linearly, O(log N) very slowly</td><td>Full scan O(N) vs. index lookup O(log N)</td></tr>
+</table>
+
+<h2><span class="num">B4.</span> Database fundamentals</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Database</td><td>An organised collection of data stored so it can be searched and updated efficiently</td><td>A folder such as <code>data\college\</code></td></tr>
+  <tr><td>DBMS</td><td>Database Management System: the software that stores the data, answers queries, and enforces rules</td><td>MiniDB itself</td></tr>
+  <tr><td>Relational database</td><td>Stores data in tables of rows and columns (the relational model by E. F. Codd)</td><td>All MiniDB data is in tables</td></tr>
+  <tr><td>Table (relation)</td><td>A set of rows that all have the same columns</td><td><code>students</code></td></tr>
+  <tr><td>Row (tuple, record)</td><td>One entry in a table, for example one student</td><td>Stored in a slotted page</td></tr>
+  <tr><td>Column (attribute)</td><td>One property that every row has, with a data type</td><td><code>roll_no INT</code></td></tr>
+  <tr><td>Schema</td><td>The description of a table: its name, columns, types and constraints</td><td><code>DESCRIBE students;</code></td></tr>
+  <tr><td>Data type</td><td>The kind of value a column holds</td><td>INT, DOUBLE, TEXT</td></tr>
+  <tr><td>NULL</td><td>"Unknown / no value". It is not zero and not an empty string.</td><td><code>IS NULL</code>, NULL bitmap</td></tr>
+  <tr><td>Three-valued logic</td><td>In SQL a condition can be TRUE, FALSE or UNKNOWN (when NULL is involved); WHERE keeps only TRUE rows</td><td><code>expression.cpp</code></td></tr>
+  <tr><td>Constraint</td><td>A rule the DBMS enforces on data</td><td>PRIMARY KEY, UNIQUE, NOT NULL, types</td></tr>
+  <tr><td>Primary key</td><td>A column whose value uniquely identifies each row and is never NULL</td><td>Enforced by a unique B+ tree index</td></tr>
+  <tr><td>Unique</td><td>No two rows may have the same (non-NULL) value in that column</td><td><code>code INT UNIQUE</code></td></tr>
+  <tr><td>Foreign key</td><td>A column that must match a primary key in another table (links tables)</td><td>Not implemented (future work)</td></tr>
+  <tr><td>Catalog (data dictionary)</td><td>The database's own record of which tables, columns and indexes exist</td><td><code>catalog.dat</code></td></tr>
+  <tr><td>SQL</td><td>Structured Query Language: the standard language for relational databases</td><td>Everything you type</td></tr>
+  <tr><td>DDL / DML</td><td>Data Definition Language changes structure (CREATE, DROP); Data Manipulation Language works on data (INSERT, SELECT, UPDATE, DELETE)</td><td>Both supported</td></tr>
+  <tr><td>Query and result set</td><td>A query is a request for data; the result set is the table of rows it returns</td><td><code>QueryResult</code></td></tr>
+  <tr><td>Aggregate function</td><td>Computes one value from many rows</td><td>COUNT, SUM, AVG, MIN, MAX</td></tr>
+  <tr><td>Transaction</td><td>A group of statements that must succeed or fail together</td><td>Not implemented; each statement is its own unit (autocommit)</td></tr>
+  <tr><td>ACID</td><td>Atomicity (all or nothing), Consistency (rules hold), Isolation (users don't see each other's half-done work), Durability (committed data survives)</td><td>Partly; see A12</td></tr>
+  <tr><td>Autocommit</td><td>Every statement is saved permanently as soon as it finishes</td><td>Pages flushed after each statement</td></tr>
+  <tr><td>Workspace</td><td>MiniDB's word for the data folder that holds several databases</td><td><code>workspace.cpp</code></td></tr>
+</table>
+
+<h2><span class="num">B5.</span> Storage</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Disk vs. memory (RAM)</td><td>Disk keeps data after power-off but is slow; memory is fast but lost at power-off. Databases keep data on disk and cache it in memory.</td><td>Files + buffer cache</td></tr>
+  <tr><td>Page (block)</td><td>A fixed-size chunk of a file that is read or written as a whole</td><td>4096 bytes</td></tr>
+  <tr><td>File offset</td><td>The position of a byte in a file, counted from 0</td><td>page <i>n</i> starts at <i>n</i> × 4096</td></tr>
+  <tr><td>Pager</td><td>The component that reads and writes pages and keeps the page cache</td><td><code>pager.cpp</code></td></tr>
+  <tr><td>Buffer pool / cache</td><td>Pages kept in memory so they don't have to be read from disk again</td><td>1024 pages per table, 512 per index</td></tr>
+  <tr><td>Cache hit / miss</td><td>Hit: the page was already in memory. Miss: it had to be read from disk.</td><td>"Cache hit ratio" in the dashboard</td></tr>
+  <tr><td>LRU</td><td>Least Recently Used: when the cache is full, throw out the page unused for the longest time</td><td>Pager's eviction rule</td></tr>
+  <tr><td>Dirty page / flush</td><td>A page changed in memory but not yet written to disk; flushing writes dirty pages to disk</td><td><code>flush()</code> after every statement</td></tr>
+  <tr><td>Heap file</td><td>A file holding a table's rows in no particular order</td><td><code>students.tbl</code></td></tr>
+  <tr><td>Slotted page</td><td>A page layout with a slot directory at the front pointing to variable-length rows stored from the back</td><td><code>heap_file.cpp</code> (Figure 2)</td></tr>
+  <tr><td>RowId (RID)</td><td>The physical address of a row: (page number, slot number)</td><td>Stored in index entries</td></tr>
+  <tr><td>Record format</td><td>How one row's values are laid out as bytes</td><td>NULL bitmap + values (<code>record.cpp</code>)</td></tr>
+  <tr><td>NULL bitmap</td><td>One bit per column saying whether it is NULL, so NULLs take no space</td><td>Start of every record</td></tr>
+  <tr><td>Fragmentation / compaction</td><td>Deleted rows leave holes in a page; compaction moves rows together to make one free area</td><td><code>compactPage()</code></td></tr>
+  <tr><td>Magic number</td><td>Fixed bytes at the start of a file that identify its format</td><td><code>MDBHEAP1</code>, <code>MDBBTRE1</code></td></tr>
+  <tr><td>Persistence</td><td>Data still being there after the program stops or the computer restarts</td><td>Tested in every suite</td></tr>
+  <tr><td>Lock file</td><td>A file held open exclusively to show "this database is in use"</td><td><code>.lock</code> in each database folder</td></tr>
+  <tr><td>Write-ahead log (WAL)</td><td>A log of changes written <i>before</i> the data, so a crash can be repaired by replaying it</td><td>Not implemented (future work)</td></tr>
+  <tr><td>Atomic rename</td><td>Renaming a file or folder either fully succeeds or fails with no change; used to make updates safe</td><td>Catalog save, DROP DATABASE</td></tr>
+</table>
+
+<h2><span class="num">B6.</span> Indexing</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Index</td><td>An extra data structure that finds rows by a column's value quickly, like the index at the back of a book</td><td><code>.idx</code> files</td></tr>
+  <tr><td>Full table scan</td><td>Reading every row of the table to find matches</td><td>"FULL TABLE SCAN" in EXPLAIN</td></tr>
+  <tr><td>Point lookup / range scan</td><td>Finding rows with one exact value / with values between two bounds</td><td><code>id = 5</code> / <code>id BETWEEN 10 AND 20</code></td></tr>
+  <tr><td>Binary search tree</td><td>A tree where each node has at most 2 children; good in memory but too deep for disk</td><td>Why a B+ tree is used instead</td></tr>
+  <tr><td>B-tree</td><td>A balanced tree where each node holds many keys; data can be in any node</td><td>Compared in the viva</td></tr>
+  <tr><td>B+ tree</td><td>A B-tree variant where all data is in the leaves and the leaves are linked in order</td><td><code>btree.cpp</code></td></tr>
+  <tr><td>Node: root, internal, leaf</td><td>Root = top node; internal nodes guide the search; leaves hold the entries</td><td>One node = one page</td></tr>
+  <tr><td>Fan-out (order)</td><td>How many children a node can have; high fan-out = shallow tree</td><td>255 per leaf, 204 children per internal node</td></tr>
+  <tr><td>Height</td><td>Number of levels from root to leaf = page reads per lookup</td><td>3 for 100,000 keys</td></tr>
+  <tr><td>Split</td><td>When a node overflows, it is divided into two and a separator key moves up</td><td><code>insertRec()</code></td></tr>
+  <tr><td>Borrow / merge</td><td>When a node gets too empty after a delete, it takes an entry from a sibling or is joined with it</td><td><code>rebalanceChild()</code></td></tr>
+  <tr><td>Separator key</td><td>A key in an internal node that divides the ranges of its children</td><td><code>keys[i]</code> in internal nodes</td></tr>
+  <tr><td>Balanced tree</td><td>All leaves are at the same depth, so every lookup costs the same</td><td>Checked by <code>verify()</code></td></tr>
+  <tr><td>Clustered vs. non-clustered</td><td>Clustered: table rows are stored in index order. Non-clustered: the index points to rows stored elsewhere.</td><td>MiniDB indexes are non-clustered</td></tr>
+  <tr><td>Composite key</td><td>A key made of more than one value, compared in order</td><td>(key, RowId) makes duplicate values unique</td></tr>
+  <tr><td>Free list</td><td>A list of pages freed by deletes, reused before growing the file</td><td>B+ tree page reuse</td></tr>
+  <tr><td>Selectivity</td><td>What fraction of rows a condition matches; lower = an index helps more</td><td>Planner scores</td></tr>
+  <tr><td>Hash index</td><td>An index using a hash table: fast for equality, useless for ranges</td><td>Not used (comparison topic)</td></tr>
+</table>
+
+<h2><span class="num">B7.</span> SQL processing</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Lexer (tokenizer)</td><td>Splits text into tokens: words, numbers, strings, symbols</td><td><code>lexer.cpp</code></td></tr>
+  <tr><td>Token</td><td>The smallest meaningful piece of SQL, such as <code>SELECT</code>, <code>42</code> or <code>&lt;=</code></td><td><code>struct Token</code></td></tr>
+  <tr><td>Keyword / identifier</td><td>A word with a fixed meaning in SQL / a name chosen by you (table, column, database)</td><td>Reserved word list in the parser</td></tr>
+  <tr><td>Grammar</td><td>The rules that say which token sequences form valid statements</td><td>Encoded in <code>parser.cpp</code></td></tr>
+  <tr><td>Parser</td><td>Checks the tokens against the grammar and builds a tree describing the statement</td><td><code>parser.cpp</code></td></tr>
+  <tr><td>Recursive descent</td><td>A parser built from one function per grammar rule, which call each other</td><td><code>parseOr()</code> → <code>parseAnd()</code> → …</td></tr>
+  <tr><td>AST</td><td>Abstract Syntax Tree: the parsed statement as a tree of objects</td><td><code>SelectStmt</code>, <code>Expr</code> in <code>ast.h</code></td></tr>
+  <tr><td>Operator precedence</td><td>Which operator binds tighter, e.g. AND before OR, * before +</td><td>Precedence ladder (A7)</td></tr>
+  <tr><td>Binding</td><td>Matching names in the query to real columns, and reporting unknown ones</td><td><code>bindExpr()</code></td></tr>
+  <tr><td>Expression evaluation</td><td>Computing the value of a condition or formula for one row</td><td><code>evalExpr()</code></td></tr>
+  <tr><td>Query planner / optimizer</td><td>Decides <i>how</i> to answer a query (which index or a scan)</td><td><code>planner.cpp</code></td></tr>
+  <tr><td>Rule-based vs. cost-based</td><td>Rule-based: fixed priorities. Cost-based: estimates the work for each plan using statistics.</td><td>MiniDB is rule-based</td></tr>
+  <tr><td>Access path</td><td>The method chosen to reach the rows: index lookup, index range scan, or full scan</td><td>Shown in the dashboard metrics</td></tr>
+  <tr><td>EXPLAIN</td><td>A command that shows the plan instead of running the query</td><td><code>EXPLAIN SELECT …</code></td></tr>
+  <tr><td>Executor</td><td>The part that actually carries out the plan and produces the result</td><td><code>database.cpp</code></td></tr>
+  <tr><td>Selection (σ) / projection (π)</td><td>Relational algebra: selection keeps some rows (WHERE); projection keeps some columns (the SELECT list)</td><td>Done after fetching rows</td></tr>
+  <tr><td>Join</td><td>Combining rows from two tables that match on a condition</td><td>Not implemented (future work)</td></tr>
+  <tr><td>GROUP BY</td><td>Computing aggregates separately for each group of rows</td><td>Not implemented (future work)</td></tr>
+</table>
+
+<h2><span class="num">B8.</span> Web and networking</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Client / server</td><td>The client asks for something; the server answers. A browser is a client.</td><td>Browser ↔ <code>minidb_server.exe</code></td></tr>
+  <tr><td>IP address / localhost</td><td>The address of a computer on a network. <code>127.0.0.1</code> ("localhost") always means "this computer".</td><td>The server listens only on 127.0.0.1</td></tr>
+  <tr><td>Port</td><td>A numbered "door" on a computer; one server program listens on one port</td><td>8081</td></tr>
+  <tr><td>Socket</td><td>The operating-system object a program uses to send and receive network data</td><td><code>http.cpp</code></td></tr>
+  <tr><td>HTTP</td><td>The protocol of the web: the client sends a request, the server sends a response</td><td>Our own small HTTP server</td></tr>
+  <tr><td>Request method</td><td>The kind of request: GET reads, POST sends data to be processed</td><td><code>GET /api/tables</code>, <code>POST /api/query</code></td></tr>
+  <tr><td>Status code</td><td>A number in each response: 200 OK, 400 bad request, 401 not authorised, 403 forbidden, 404 not found, 409 conflict</td><td>All used by the API</td></tr>
+  <tr><td>Header</td><td>Extra information sent with a request or response, as name: value</td><td><code>X-MiniDB-Token</code></td></tr>
+  <tr><td>URL</td><td>A web address: protocol, host, port, path and optional query (<code>?table=t</code>)</td><td><code>http://127.0.0.1:8081/api/schema?table=t</code></td></tr>
+  <tr><td>JSON</td><td>A simple text format for data: <code>{"name": "Asha", "marks": 85}</code></td><td>All API requests and responses</td></tr>
+  <tr><td>API / endpoint</td><td>An API is a set of operations a program offers to others; each URL that performs one is an endpoint</td><td><code>/api/query</code>, <code>/api/databases</code>, …</td></tr>
+  <tr><td>HTML / CSS / JavaScript</td><td>HTML = page structure, CSS = appearance, JavaScript = behaviour</td><td><code>web\index.html</code>, <code>style.css</code>, <code>app.js</code></td></tr>
+  <tr><td>DOM</td><td>The page as a tree of objects that JavaScript can read and change</td><td>Result tables are built with DOM calls</td></tr>
+  <tr><td><code>fetch</code> / async-await</td><td>JavaScript's way to send HTTP requests and wait for the answer without freezing the page</td><td><code>api()</code> in <code>app.js</code></td></tr>
+  <tr><td>localStorage / sessionStorage</td><td>Small key-value storage in the browser (kept / kept only for the tab)</td><td>Query history, editor draft</td></tr>
+  <tr><td>Session token</td><td>A random secret proving that a request comes from the real page</td><td>New token at every server start</td></tr>
+  <tr><td>Same-origin policy</td><td>A browser rule: a page from one site cannot read responses from another site</td><td>Why other sites can't learn the token</td></tr>
+  <tr><td>CSRF</td><td>Cross-Site Request Forgery: a malicious site makes your browser send requests to another site</td><td>Blocked by the token header</td></tr>
+  <tr><td>XSS</td><td>Cross-Site Scripting: injecting script into a page through data</td><td>Blocked by <code>textContent</code> + CSP</td></tr>
+  <tr><td>CSP</td><td>Content-Security-Policy: a header telling the browser which scripts and styles may run</td><td>Set on every response</td></tr>
+  <tr><td>DNS rebinding</td><td>An attack that makes a malicious domain point at 127.0.0.1 to reach local servers</td><td>Blocked by the Host header check</td></tr>
+  <tr><td>Headless browser</td><td>A browser running without a window, controlled by a program</td><td>Chrome in the browser test</td></tr>
+</table>
+
+<h2><span class="num">B9.</span> Software engineering</h2>
+<table>
+  <tr><th style="width:19%">Term</th><th style="width:51%">What it means</th><th>In MiniDB</th></tr>
+  <tr><td>Modular / layered design</td><td>Splitting a system into parts with clear jobs that only talk through small interfaces</td><td>The layers in Figure 1</td></tr>
+  <tr><td>Version control (Git)</td><td>Software that records every version of the project so you can see history and undo mistakes</td><td>The project's Git repository</td></tr>
+  <tr><td>Repository (repo)</td><td>A project folder together with its full Git history</td><td><code>MiniDBMS</code> on GitHub</td></tr>
+  <tr><td>Commit</td><td>A saved snapshot of the project with a message</td><td><code>git commit -m "…"</code></td></tr>
+  <tr><td>Branch</td><td>A separate line of development; <code>main</code> is the default</td><td><code>main</code></td></tr>
+  <tr><td>Remote / push / pull</td><td>A remote is the online copy (GitHub); push uploads commits, pull downloads them</td><td>A14</td></tr>
+  <tr><td>.gitignore</td><td>A list of files Git should not track</td><td>Excludes <code>build\</code> and <code>data\</code></td></tr>
+  <tr><td>README</td><td>The front page of a project explaining what it is and how to use it</td><td><code>README.md</code></td></tr>
+  <tr><td>Unit test</td><td>A small automatic check of one component</td><td><code>test_btree</code>, <code>test_parser</code></td></tr>
+  <tr><td>Integration / end-to-end test</td><td>Checks that several parts work together / the whole system from the user's side</td><td><code>test_engine</code> / browser test</td></tr>
+  <tr><td>Randomized (differential) test</td><td>Thousands of random operations compared against a simple, trusted model</td><td>B+ tree vs. <code>std::set</code></td></tr>
+  <tr><td>Regression test</td><td>A test written for a bug that was fixed, so it can never come back unnoticed</td><td>Safe-DROP and selection tests</td></tr>
+  <tr><td>Benchmark</td><td>A program that measures speed under controlled conditions</td><td><code>bench.bat</code></td></tr>
+  <tr><td>Root cause</td><td>The real underlying reason for a bug, as opposed to its symptom</td><td>e.g. the half-failed DROP behind "USE fails"</td></tr>
+</table>
+
+<!-- ============================================================ PART C -->
+<h1>Part C: Study roadmap</h1>
+
+<h2><span class="num">C1.</span> The roadmap at a glance</h2>
+<p>Study in this order: each stage uses the one before it. With 1–2 hours a day the full roadmap takes about <b>10 weeks</b>.
+If your viva is sooner, use the 3-week crash plan in D10 instead and come back to this roadmap later.</p>
+<figure>
+<svg viewBox="0 0 680 230" width="640" font-family="Segoe UI, Arial" font-size="11.5">
+  <defs><marker id="ar2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#15803d"/></marker></defs>
+  <g stroke="#15803d" stroke-width="1.3" fill="#ecfdf3">
+    <rect x="10" y="20" width="150" height="56" rx="8"/><rect x="180" y="20" width="150" height="56" rx="8"/>
+    <rect x="350" y="20" width="150" height="56" rx="8"/><rect x="520" y="20" width="150" height="56" rx="8"/>
+    <rect x="520" y="140" width="150" height="56" rx="8"/><rect x="350" y="140" width="150" height="56" rx="8"/>
+    <rect x="180" y="140" width="150" height="56" rx="8"/><rect x="10" y="140" width="150" height="56" rx="8" fill="#dcfce7"/>
+  </g>
+  <g text-anchor="middle" fill="#1d2733">
+    <text x="85" y="43" font-weight="700">1. Tools &amp; terminal</text><text x="85" y="61" fill="#5b6776">week 1</text>
+    <text x="255" y="43" font-weight="700">2. C++ basics</text><text x="255" y="61" fill="#5b6776">weeks 1–2</text>
+    <text x="425" y="43" font-weight="700">3. Data structures</text><text x="425" y="61" fill="#5b6776">weeks 3–4</text>
+    <text x="595" y="43" font-weight="700">4. DBMS theory &amp; SQL</text><text x="595" y="61" fill="#5b6776">weeks 4–5</text>
+    <text x="595" y="163" font-weight="700">5. Storage &amp; indexing</text><text x="595" y="181" fill="#5b6776">weeks 6–7</text>
+    <text x="425" y="163" font-weight="700">6. Query processing</text><text x="425" y="181" fill="#5b6776">week 8</text>
+    <text x="255" y="163" font-weight="700">7. Web, testing, Git</text><text x="255" y="181" fill="#5b6776">week 9</text>
+    <text x="85" y="163" font-weight="700">8. Viva preparation</text><text x="85" y="181" fill="#5b6776">week 10</text>
+  </g>
+  <g stroke="#15803d" stroke-width="1.5" marker-end="url(#ar2)" fill="none">
+    <line x1="160" y1="48" x2="178" y2="48"/><line x1="330" y1="48" x2="348" y2="48"/><line x1="500" y1="48" x2="518" y2="48"/>
+    <line x1="595" y1="76" x2="595" y2="138"/><line x1="520" y1="168" x2="502" y2="168"/><line x1="350" y1="168" x2="332" y2="168"/>
+    <line x1="180" y1="168" x2="162" y2="168"/>
+  </g>
+</svg>
+<figcaption>Figure 5: The eight stages, in order. Each stage ends with a self-check before you move on.</figcaption>
+</figure>
+<div class="box"><b>How to study each stage:</b> (1) read the theory from one good source (see D12), (2) look up every new word in Part B,
+(3) find the same idea in MiniDB's code or run it in MiniDB Studio, (4) answer the self-check aloud without notes.
+Understanding beats memorising: if you can explain it to a friend, you know it.</div>
+
+<h2><span class="num">C2.</span> Stage-by-stage plan</h2>
+
+<h3>Stage 1: Tools and the terminal (week 1)</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Be comfortable building and running the project yourself.</td></tr>
+  <tr><th>Learn</th><td>Terminal and PowerShell basics (<code>cd</code>, <code>dir</code>, <code>.\</code>), what a compiler and linker do, what <code>.bat</code> files are, what CMake does. Dictionary B2.</td></tr>
+  <tr><th>Practice</th><td>Run <code>build.bat</code>, <code>run.bat</code>, <code>server.bat</code>. Open each <code>.bat</code> file in VS Code and explain every line (section A2).</td></tr>
+  <tr><th>Self-check</th><td>Can you explain what happens between typing <code>.\build.bat</code> and seeing "Build and tests OK"?</td></tr>
+</table>
+
+<h3>Stage 2: C++ basics (weeks 1–2)</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Read MiniDB's code without getting lost.</td></tr>
+  <tr><th>Learn</th><td>Variables, functions, <code>if</code>/loops, classes and objects, constructors/destructors, references and pointers, <code>std::string</code>,
+      <code>std::vector</code>, exceptions, header vs. source files, namespaces. Then <code>unique_ptr</code>, <code>std::variant</code>, lambdas. Dictionary B3.</td></tr>
+  <tr><th>Practice</th><td>Read <code>src/common/value.h</code> and <code>value.cpp</code> fully. Write a tiny program that reads and writes a binary file with <code>fstream</code>.</td></tr>
+  <tr><th>Self-check</th><td>What does the destructor of <code>Pager</code> do, and why is that RAII? Why is <code>Value</code> a <code>std::variant</code>?</td></tr>
+</table>
+
+<h3>Stage 3: Data structures and algorithms (weeks 3–4)</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Understand the structures the engine is built from.</td></tr>
+  <tr><th>Learn</th><td>Arrays, linked lists, hash tables, binary search, sorting, trees, binary search trees, balanced trees, Big-O (O(1), O(log N), O(N)).</td></tr>
+  <tr><th>Practice</th><td>Explain how the LRU cache uses <code>list</code> + <code>unordered_map</code> (<code>pager.cpp</code>). Find <code>lower_bound</code>/<code>upper_bound</code> in <code>btree.cpp</code> and say why they are binary searches.</td></tr>
+  <tr><th>Self-check</th><td>Why is looking up a page in the cache O(1)? Why is a binary search tree a bad index on disk?</td></tr>
+</table>
+
+<h3>Stage 4: DBMS theory and SQL (weeks 4–5)</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Know the theory examiners ask about, and write SQL fluently.</td></tr>
+  <tr><th>Learn</th><td>Relational model, keys and constraints, SQL DDL/DML, NULL and three-valued logic, aggregates, normalization basics, ACID. Dictionary B4.</td></tr>
+  <tr><th>Practice</th><td>In MiniDB Studio write 30 queries: create two databases, tables with constraints, and try to break the constraints on purpose. Read the error messages.</td></tr>
+  <tr><th>Self-check</th><td>Why does <code>WHERE age = NULL</code> return nothing? What is the difference between DDL and DML? Which ACID properties does MiniDB have?</td></tr>
+</table>
+
+<h3>Stage 5: Storage and indexing (weeks 6–7), the heart of the project</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Explain exactly how MiniDB stores data and finds it fast.</td></tr>
+  <tr><th>Learn</th><td>Pages and blocks, buffer pool and LRU, dirty pages, slotted pages, record formats, B+ tree search/insert/split/delete/merge, height maths,
+      clustered vs. non-clustered indexes. Dictionary B5 and B6.</td></tr>
+  <tr><th>Practice</th><td>Read <code>pager.cpp</code>, <code>heap_file.cpp</code>, <code>btree.cpp</code>. On paper, insert 1–20 into an order-3 B+ tree, then delete 5 keys.
+      Run <code>bench.bat</code> and explain each number.</td></tr>
+  <tr><th>Self-check</th><td>Draw a slotted page and a B+ tree from memory. Compute the tree height for 1 million keys with fan-out 255. Why did the range query gain only ~15×?</td></tr>
+</table>
+
+<h3>Stage 6: Query processing (week 8)</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Trace any query from text to result.</td></tr>
+  <tr><th>Learn</th><td>Lexing and parsing (links to Compiler Design), ASTs, operator precedence, binding, query plans, rule-based vs. cost-based optimization,
+      join algorithms (for future-work questions). Dictionary B7.</td></tr>
+  <tr><th>Practice</th><td>Follow section A4 in the real code with a breakpoint or by reading. Use <code>EXPLAIN</code> on 5 different queries and predict the plan first.</td></tr>
+  <tr><th>Self-check</th><td>How is <code>a = 1 OR b = 2 AND c = 3</code> parsed? Why does the planner prefer equality on a unique index?</td></tr>
+</table>
+
+<h3>Stage 7: Web, testing and Git (week 9)</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Explain the dashboard, its security, how quality is proved, and how the project is versioned.</td></tr>
+  <tr><th>Learn</th><td>HTTP, ports, sockets, JSON, REST APIs, same-origin policy, CSRF, XSS, CSP; unit/integration/end-to-end tests; Git commits and GitHub. Dictionary B8 and B9.</td></tr>
+  <tr><th>Practice</th><td>Read <code>web_api.cpp</code> and explain each security check. Run <code>e2e.bat</code>. Make a small change, commit it, and push it to GitHub.</td></tr>
+  <tr><th>Self-check</th><td>Why can't another website use your MiniDB server? How does the server know which database a request is for?</td></tr>
+</table>
+
+<h3>Stage 8: Viva preparation (week 10)</h3>
+<table>
+  <tr><th style="width:18%">Goal</th><td>Present the project confidently and answer questions.</td></tr>
+  <tr><th>Learn</th><td>Limitations and future work (A12), transactions/WAL at concept level (D6), your benchmark results (A11).</td></tr>
+  <tr><th>Practice</th><td>Prepare a 10-minute demo: build → shell → dashboard → EXPLAIN → benchmark → tests. Answer all questions in D11 aloud. Present to a friend.</td></tr>
+  <tr><th>Self-check</th><td>Can you answer any D11 question in under a minute, and point to the file that implements it?</td></tr>
+</table>
+
+<h2><span class="num">C3.</span> Weekly timetable</h2>
+<table>
+  <tr><th style="width:12%">Week</th><th style="width:44%">Study (about 1 hour a day)</th><th>Hands-on (about 30–60 minutes a day)</th></tr>
+  <tr><td>1</td><td>Stage 1 + start C++ basics</td><td>Build and run everything; read the .bat files</td></tr>
+  <tr><td>2</td><td>C++ classes, memory, STL, exceptions</td><td>Read <code>value.cpp</code>, <code>record.cpp</code>; write a small file I/O program</td></tr>
+  <tr><td>3</td><td>Linked lists, hash tables, sorting, binary search</td><td>Explain the LRU cache in <code>pager.cpp</code></td></tr>
+  <tr><td>4</td><td>Trees, BST, Big-O; start relational model</td><td>Draw B+ trees by hand; SQL practice in Studio</td></tr>
+  <tr><td>5</td><td>Keys, constraints, NULL logic, ACID</td><td>30 SQL queries; break constraints on purpose</td></tr>
+  <tr><td>6</td><td>Pages, buffer pool, slotted pages</td><td>Read <code>heap_file.cpp</code>; use <code>.stats</code> in the shell</td></tr>
+  <tr><td>7</td><td>B+ tree insert/delete, clustered vs. non-clustered</td><td>Read <code>btree.cpp</code>; run <code>bench.bat</code>, chart the CSV</td></tr>
+  <tr><td>8</td><td>Lexing, parsing, planning, joins (theory)</td><td>Trace A4 in the code; EXPLAIN experiments</td></tr>
+  <tr><td>9</td><td>HTTP, web security, testing, Git</td><td>Read <code>web_api.cpp</code>; run <code>e2e.bat</code>; commit and push a change</td></tr>
+  <tr><td>10</td><td>Limitations, future work, revision</td><td>Demo rehearsal; answer D11 aloud</td></tr>
+</table>
+
+<!-- ============================================================ PART D -->
+<h1>Part D: Topic checklist, viva questions and resources</h1>
+
+<h2><span class="num">D1.</span> How to use this study guide</h2>
+<p>Each topic below has a <b>priority</b> and says <b>where it appears in your project</b>. Your examiner will mostly ask about what you built,
+so study each topic by connecting the theory to your own code.</p>
+<p><span class="pri must">MUST</span> core of your project, expect viva questions &nbsp;
+   <span class="pri should">SHOULD</span> likely follow-up questions &nbsp;
+   <span class="pri good">GOOD</span> for depth and future-work answers</p>
+
+<h2><span class="num">D2.</span> DBMS fundamentals</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>What to know, and where it is in MiniDB</th></tr>
+  <tr><td>What a DBMS is; DBMS vs. file system</td><td><span class="pri must">MUST</span></td><td>Data independence, query language, integrity, persistence. MiniDB vs. plain files.</td></tr>
+  <tr><td>Relational model: relation, tuple, attribute, schema, domain</td><td><span class="pri must">MUST</span></td><td>Table = relation, row = tuple. Schemas are kept in <code>catalog.dat</code>.</td></tr>
+  <tr><td>Keys: super, candidate, primary, unique, foreign</td><td><span class="pri must">MUST</span></td><td>PRIMARY KEY and UNIQUE are enforced through unique B+ tree indexes. Foreign keys are not implemented (be ready to say so).</td></tr>
+  <tr><td>Integrity constraints</td><td><span class="pri must">MUST</span></td><td>NOT NULL, UNIQUE, PK and type checks in <code>database.cpp</code> (validate before writing)</td></tr>
+  <tr><td>SQL: DDL vs. DML vs. DCL/TCL</td><td><span class="pri must">MUST</span></td><td>CREATE/DROP are DDL; INSERT/SELECT/UPDATE/DELETE are DML. Transaction commands (TCL) are not implemented.</td></tr>
+  <tr><td>NULL and three-valued logic</td><td><span class="pri must">MUST</span></td><td>Truth tables for AND/OR/NOT with UNKNOWN; <code>expression.cpp</code></td></tr>
+  <tr><td>Aggregates, ORDER BY, LIMIT</td><td><span class="pri should">SHOULD</span></td><td>How COUNT(*) differs from COUNT(col): COUNT(col) skips NULLs.</td></tr>
+  <tr><td>Data dictionary / system catalog</td><td><span class="pri should">SHOULD</span></td><td><code>catalog.cpp</code>, and the atomic save with temp file + rename</td></tr>
+  <tr><td>Three-schema architecture (external/conceptual/internal)</td><td><span class="pri should">SHOULD</span></td><td>SQL tables (conceptual) vs. pages and records (internal)</td></tr>
+  <tr><td>Normalization (1NF–BCNF), ER model</td><td><span class="pri good">GOOD</span></td><td>Standard syllabus topics, not part of the engine itself; useful for designing demo tables</td></tr>
+</table>
+
+<h2><span class="num">D3.</span> Storage and buffer management</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>What to know, and where it is in MiniDB</th></tr>
+  <tr><td>Memory hierarchy; why disk I/O dominates cost</td><td><span class="pri must">MUST</span></td><td>Why databases count page reads, not CPU steps</td></tr>
+  <tr><td>Pages/blocks, file organisation</td><td><span class="pri must">MUST</span></td><td>4 KB pages, page number × 4096 = file offset; <code>pager.cpp</code></td></tr>
+  <tr><td>Buffer pool and replacement policies: LRU, Clock, MRU</td><td><span class="pri must">MUST</span></td><td>MiniDB uses LRU with a list + hash map. Know why MRU can beat LRU for repeated full scans.</td></tr>
+  <tr><td>Dirty pages, write-back vs. write-through</td><td><span class="pri must">MUST</span></td><td>The <code>dirty</code> flag; flush at the end of each statement</td></tr>
+  <tr><td>Heap files; slotted pages</td><td><span class="pri must">MUST</span></td><td><code>heap_file.cpp</code>. Be able to draw Figure 2 from memory.</td></tr>
+  <tr><td>Record formats: fixed vs. variable length, NULL bitmap</td><td><span class="pri must">MUST</span></td><td><code>record.cpp</code></td></tr>
+  <tr><td>Record ids (RID); fragmentation and compaction</td><td><span class="pri should">SHOULD</span></td><td>Why slot numbers stay fixed during compaction</td></tr>
+  <tr><td>Sequential vs. random I/O; clustered storage</td><td><span class="pri should">SHOULD</span></td><td>Explains why the range-scan speed-up is smaller than the point-lookup speed-up</td></tr>
+  <tr><td>RAID, SSD vs. HDD</td><td><span class="pri good">GOOD</span></td><td>General knowledge</td></tr>
+</table>
+
+<h2><span class="num">D4.</span> Indexing and B+ trees (most important)</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>What to know, and where it is in MiniDB</th></tr>
+  <tr><td>Why indexes; cost of a full scan vs. an index lookup</td><td><span class="pri must">MUST</span></td><td>Your benchmark: 16.8 ms vs. 0.008 ms</td></tr>
+  <tr><td>B+ tree structure, order and fan-out, height</td><td><span class="pri must">MUST</span></td><td>255 / 203 capacities and the height-3 calculation (A6). Practise computing height for N keys.</td></tr>
+  <tr><td>Search, insert with split, delete with borrow/merge</td><td><span class="pri must">MUST</span></td><td><code>btree.cpp</code>: <code>insertRec</code>, <code>eraseRec</code>, <code>rebalanceChild</code>, <code>mergeChildren</code>. Practise by hand with order 3.</td></tr>
+  <tr><td>Range queries and leaf links</td><td><span class="pri must">MUST</span></td><td><code>scanRange</code></td></tr>
+  <tr><td>B-tree vs. B+ tree; why not a binary search tree or AVL tree</td><td><span class="pri must">MUST</span></td><td>Fan-out and disk pages (A6 box)</td></tr>
+  <tr><td>Primary vs. secondary, clustered vs. non-clustered, dense vs. sparse indexes</td><td><span class="pri must">MUST</span></td><td>MiniDB indexes are secondary, non-clustered and dense</td></tr>
+  <tr><td>Duplicate keys in an index</td><td><span class="pri should">SHOULD</span></td><td>The (key, RowId) composite trick</td></tr>
+  <tr><td>Hash indexes (static, extendible, linear hashing)</td><td><span class="pri should">SHOULD</span></td><td>Compare: hash is good for equality but cannot do ranges</td></tr>
+  <tr><td>Bulk loading, LSM trees, bitmap indexes</td><td><span class="pri good">GOOD</span></td><td>Future work and comparison questions</td></tr>
+</table>
+
+<h2><span class="num">D5.</span> Query processing</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>What to know, and where it is in MiniDB</th></tr>
+  <tr><td>Steps: parsing → validation → optimization → execution</td><td><span class="pri must">MUST</span></td><td>Section A4 is exactly this pipeline</td></tr>
+  <tr><td>Lexical analysis and tokens</td><td><span class="pri must">MUST</span></td><td><code>lexer.cpp</code> (links to your Compiler Construction course)</td></tr>
+  <tr><td>Grammars, recursive-descent parsing, AST, precedence</td><td><span class="pri must">MUST</span></td><td><code>parser.cpp</code>; the precedence ladder in A7</td></tr>
+  <tr><td>Selection algorithms: linear scan vs. index scan</td><td><span class="pri must">MUST</span></td><td><code>scanRows</code> in <code>database.cpp</code></td></tr>
+  <tr><td>Query plans, EXPLAIN, rule-based vs. cost-based optimization</td><td><span class="pri must">MUST</span></td><td><code>planner.cpp</code>; the scoring table in A8</td></tr>
+  <tr><td>Selectivity and cost estimation (page I/O)</td><td><span class="pri should">SHOULD</span></td><td>Why equality on a unique index is the best case</td></tr>
+  <tr><td>External merge sort (ORDER BY on large data)</td><td><span class="pri should">SHOULD</span></td><td>MiniDB sorts in memory; know the external algorithm</td></tr>
+  <tr><td>Join algorithms: nested loop, block nested loop, hash, sort-merge</td><td><span class="pri should">SHOULD</span></td><td>Future work; very common viva question</td></tr>
+  <tr><td>Relational algebra (σ, π, ⋈, ∪, −)</td><td><span class="pri should">SHOULD</span></td><td>WHERE = selection σ, the column list = projection π</td></tr>
+</table>
+
+<h2><span class="num">D6.</span> Transactions and recovery (for "limitations" questions)</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>What to know</th></tr>
+  <tr><td>ACID properties</td><td><span class="pri must">MUST</span></td><td>Which ones MiniDB has: statement-level checks, and durability through flush. Which it lacks: multi-statement atomicity, isolation.</td></tr>
+  <tr><td>Write-ahead logging (WAL), undo/redo, checkpoints</td><td><span class="pri must">MUST</span></td><td>How you would add crash recovery</td></tr>
+  <tr><td>Concurrency problems: dirty read, lost update, phantom</td><td><span class="pri should">SHOULD</span></td><td>Why MiniDB uses a lock file and serves one request at a time</td></tr>
+  <tr><td>Two-phase locking, deadlock; MVCC; isolation levels</td><td><span class="pri should">SHOULD</span></td><td>Future work</td></tr>
+  <tr><td>ARIES recovery</td><td><span class="pri good">GOOD</span></td><td>Name it and know its three phases: analysis, redo, undo</td></tr>
+</table>
+
+<h2><span class="num">D7.</span> C++ topics used in the code</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>Where you use it</th></tr>
+  <tr><td>Classes, constructors/destructors, RAII</td><td><span class="pri must">MUST</span></td><td>Pager flushes in its destructor; DirectoryLock releases in its destructor</td></tr>
+  <tr><td>Smart pointers: <code>std::unique_ptr</code>, ownership</td><td><span class="pri must">MUST</span></td><td>Database owns tables and indexes; AST nodes</td></tr>
+  <tr><td>STL: vector, map, unordered_map, set, list, algorithms (sort, lower_bound, upper_bound)</td><td><span class="pri must">MUST</span></td><td>LRU cache = list + unordered_map; B+ tree node search = lower/upper_bound</td></tr>
+  <tr><td><code>std::variant</code>, <code>std::optional</code>, <code>std::function</code>, lambdas</td><td><span class="pri must">MUST</span></td><td>Value, Statement, KeyBound, scan callbacks</td></tr>
+  <tr><td>Exceptions and error handling</td><td><span class="pri must">MUST</span></td><td><code>DbError</code> everywhere</td></tr>
+  <tr><td>Binary file I/O: fstream, seek, memcpy; <code>std::filesystem</code></td><td><span class="pri must">MUST</span></td><td>Pager, record encoding, workspace folders</td></tr>
+  <tr><td>Header/source split, namespaces, static libraries</td><td><span class="pri should">SHOULD</span></td><td><code>minidb_core</code> and <code>minidb_web</code> libraries</td></tr>
+  <tr><td>CMake basics: targets, add_library, add_executable, CTest</td><td><span class="pri should">SHOULD</span></td><td><code>CMakeLists.txt</code></td></tr>
+  <tr><td>Endianness, struct layout, undefined behaviour</td><td><span class="pri good">GOOD</span></td><td>Why memcpy is used instead of pointer casts</td></tr>
+</table>
+
+<h2><span class="num">D8.</span> Web, networking and security</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>Where you use it</th></tr>
+  <tr><td>Client–server model; HTTP request/response, methods, status codes, headers</td><td><span class="pri must">MUST</span></td><td><code>http.cpp</code>; 200/400/401/403/404/405</td></tr>
+  <tr><td>TCP sockets: bind, listen, accept, recv, send; localhost</td><td><span class="pri must">MUST</span></td><td><code>HttpServer</code></td></tr>
+  <tr><td>JSON and REST-style APIs</td><td><span class="pri must">MUST</span></td><td><code>json.cpp</code>, <code>/api/*</code></td></tr>
+  <tr><td>Same-origin policy, CORS, CSRF, DNS rebinding</td><td><span class="pri must">MUST</span></td><td>Token + Host/Origin checks (A10)</td></tr>
+  <tr><td>XSS and Content-Security-Policy; SQL injection</td><td><span class="pri must">MUST</span></td><td><code>textContent</code>, the CSP header. SQL injection does not apply to a SQL console, but know what it is.</td></tr>
+  <tr><td>HTML/CSS layout (flexbox, grid), JavaScript DOM, fetch/async-await</td><td><span class="pri should">SHOULD</span></td><td><code>web/app.js</code>, <code>style.css</code></td></tr>
+  <tr><td>HTTPS/TLS</td><td><span class="pri good">GOOD</span></td><td>Why it is not needed on 127.0.0.1, and what it would add</td></tr>
+</table>
+
+<h2><span class="num">D9.</span> Testing and performance</h2>
+<table>
+  <tr><th style="width:30%">Topic</th><th style="width:11%">Priority</th><th>Where you use it</th></tr>
+  <tr><td>Unit, integration and end-to-end testing</td><td><span class="pri must">MUST</span></td><td>The 6 C++ suites and the browser test (A11)</td></tr>
+  <tr><td>Randomized / differential testing against a reference model</td><td><span class="pri must">MUST</span></td><td>The B+ tree vs. <code>std::set</code>; index vs. full scan returning identical rows</td></tr>
+  <tr><td>Time complexity: O(N) scan vs. O(log N) index</td><td><span class="pri must">MUST</span></td><td>Explain the benchmark numbers with Big-O</td></tr>
+  <tr><td>Benchmark methodology (warm/cold cache, averages, fixed random seed)</td><td><span class="pri should">SHOULD</span></td><td><code>bench/benchmark.cpp</code> and its CSV for report charts</td></tr>
+</table>
+
+<h2 style="break-before: page"><span class="num">D10.</span> 3-week study plan</h2>
+<table>
+  <tr><th style="width:15%">Days</th><th style="width:35%">Study</th><th>Hands-on with your project</th></tr>
+  <tr><td>Week 1, days 1–2</td><td>DBMS basics, relational model, keys, SQL DDL/DML</td><td>Run <code>examples\demo.sql</code>, then write 20 queries of your own in MiniDB Studio</td></tr>
+  <tr><td>Days 3–4</td><td>NULL logic, constraints, catalog</td><td>Try inserting duplicates and NULLs, and read the error messages. Open <code>catalog.dat</code> in Notepad.</td></tr>
+  <tr><td>Days 5–7</td><td>Storage: pages, buffer pool and LRU, slotted pages, record format</td><td>Read <code>pager.cpp</code> and <code>heap_file.cpp</code>, then draw Figure 2 from memory</td></tr>
+  <tr><td>Week 2, days 8–10</td><td>B+ trees: search, insert/split, delete/merge, height maths</td><td>Read <code>btree.cpp</code>. Insert 1–20 by hand into an order-3 tree. Use <code>SHOW INDEXES</code> to see the height.</td></tr>
+  <tr><td>Days 11–12</td><td>Lexing, parsing, AST, precedence</td><td>Read <code>parser.cpp</code>. Make syntax errors on purpose and explain the messages.</td></tr>
+  <tr><td>Days 13–14</td><td>Query processing, planner, EXPLAIN, cost of scans</td><td>Run <code>bench.bat</code>, then make a bar chart of the CSV for your report</td></tr>
+  <tr><td>Week 3, days 15–16</td><td>Transactions, ACID, WAL, concurrency (limitations)</td><td>Prepare a 2-minute answer: "How would you add transactions?"</td></tr>
+  <tr><td>Days 17–18</td><td>HTTP, sockets, JSON, web security</td><td>Read <code>web_api.cpp</code>. Explain each security check.</td></tr>
+  <tr><td>Days 19–20</td><td>C++ features and CMake, testing</td><td>Run <code>build.bat</code> and <code>e2e.bat</code>; explain one test from each suite</td></tr>
+  <tr><td>Day 21</td><td>Revision</td><td>Answer D11 aloud and give a 10-minute demo to a friend</td></tr>
+</table>
+
+<h2><span class="num">D11.</span> Viva questions with answers</h2>
+<dl class="qa">
+  <div><dt>1. Why did you build a DBMS from scratch instead of using MySQL?</dt>
+  <dd>To learn and demonstrate how a DBMS works internally: storage, indexing, parsing and query planning. MiniDB implements these
+      layers itself and shows that the index gives about a 2000× speed-up.</dd></div>
+  <div><dt>2. What happens when you type a SELECT query?</dt>
+  <dd>Lexer → parser (AST) → column binding → planner chooses an index or a scan → B+ tree / heap file read pages through the buffer
+      cache → rows are decoded, filtered and projected → results (Section A4).</dd></div>
+  <div><dt>3. Why a B+ tree and not a binary search tree or a hash table?</dt>
+  <dd>A BST node holds one key, so for 100k keys it is about 17 levels deep, which means 17 disk reads. A B+ tree node is a whole page with
+      up to 255 keys, so the height is 3. A hash table cannot answer range queries such as BETWEEN or ORDER BY.</dd></div>
+  <div><dt>4. What is the order/fan-out of your B+ tree, and how did you choose it?</dt>
+  <dd>It is computed from the page size: (4096 − 16) / 16 = 255 entries per leaf, and 203 keys per internal node, so one node fits exactly in one page.</dd></div>
+  <div><dt>5. Explain a node split.</dt>
+  <dd>When a leaf overflows (256 entries), the upper half moves to a new page, the leaves are re-linked, and the first key of the new
+      page is inserted into the parent. If the parent overflows, it splits too. A root split adds a level.</dd></div>
+  <div><dt>6. What happens on delete when a node becomes too empty?</dt>
+  <dd>It borrows one entry from a sibling that has more than the minimum. Otherwise it merges with a sibling and removes the separator
+      from the parent. A root with a single child is removed, shrinking the tree.</dd></div>
+  <div><dt>7. What is a slotted page and why use it?</dt>
+  <dd>A page with a slot directory at the front and variable-length rows at the back. Rows can move inside the page during
+      compaction while their RowId (page, slot) stays the same, so indexes stay valid.</dd></div>
+  <div><dt>8. What is a buffer pool? Which replacement policy did you use?</dt>
+  <dd>An in-memory cache of disk pages. MiniDB uses LRU, implemented with a linked list (recency order) plus a hash map (page → frame),
+      so each access is O(1). Dirty pages are written back on eviction or flush.</dd></div>
+  <div><dt>9. How do you handle NULL?</dt>
+  <dd>A NULL bitmap in each record, and three-valued logic in WHERE: comparisons with NULL give UNKNOWN, which does not match.
+      <code>IS NULL</code> must be used.</dd></div>
+  <div><dt>10. How is PRIMARY KEY enforced?</dt>
+  <dd>Through an automatic unique B+ tree index. Before an INSERT/UPDATE writes anything, the key is looked up. All rows of the
+      statement are checked first, so a failing statement writes nothing.</dd></div>
+  <div><dt>11. How does your query optimizer work?</dt>
+  <dd>It is rule-based. It finds <code>column op constant</code> conditions on indexed columns, combines the bounds, and scores them: unique
+      equality &gt; equality &gt; two-sided range &gt; one-sided range &gt; full scan. EXPLAIN shows the plan. A cost-based optimizer would use statistics.</dd></div>
+  <div><dt>12. Is your database ACID-compliant?</dt>
+  <dd>Partly. Each statement is checked before it writes (consistency), and pages are flushed after each statement (durability for a
+      clean exit). There are no multi-statement transactions, no WAL for crash recovery, and no concurrent users. Adding a WAL is the main future work.</dd></div>
+  <div><dt>13. How does CREATE DATABASE work?</dt>
+  <dd>Each database is a folder. CREATE DATABASE makes a sub-folder with a marker file, USE opens a Database on that folder, and
+      a lock file stops two programs from opening the same database at once.</dd></div>
+  <div><dt>14. How does the browser talk to the C++ engine?</dt>
+  <dd>Through a small C++ HTTP server on 127.0.0.1 that exposes a JSON API. The browser POSTs SQL, and the server runs it on the engine
+      and returns the rows as JSON.</dd></div>
+  <div><dt>15. How did you secure the web interface?</dt>
+  <dd>It listens on localhost only and uses a random session token in a custom header (blocks CSRF), Host/Origin checks (blocks DNS
+      rebinding), a Content-Security-Policy, and <code>textContent</code> for data (blocks XSS), plus request limits.</dd></div>
+  <div><dt>16. How do you know your B+ tree is correct?</dt>
+  <dd>Randomized tests run thousands of inserts and deletes with very small fan-outs (3, 4, 7) to force many splits and merges, and compare
+      the result with <code>std::set</code>. A verifier checks ordering, key ranges, fill factor, equal leaf depth and the leaf chain.</dd></div>
+  <div><dt>17. Why was the range query speed-up only about 15× when point lookups were about 2000×?</dt>
+  <dd>The index is non-clustered: the rows for 1000 consecutive keys are on about 150 different heap pages, so many pages must still be
+      read. A clustered index would store them together.</dd></div>
+  <div><dt>18. What is the difference between DDL and DML?</dt>
+  <dd>DDL defines structure (CREATE, DROP). DML works on data (INSERT, SELECT, UPDATE, DELETE).</dd></div>
+  <div><dt>19. What are the main limitations, and what would you add next?</dt>
+  <dd>Transactions with a WAL, JOIN and GROUP BY, TEXT indexes, a cost-based optimizer, and concurrency control (Section A12).</dd></div>
+  <div><dt>20. What C++ features helped most?</dt>
+  <dd>RAII (files and locks close automatically), <code>unique_ptr</code> for ownership, <code>std::variant</code> for values and statements, STL
+      containers and algorithms, and exceptions for clean error reporting.</dd></div>
+  <div><dt>21. How does the server know which database a query should run in?</dt>
+  <dd>The server is the single source of truth. It saves its active database in <code>data\.minidb_selected</code> and restores it after a
+      restart, after checking it still exists. Every dashboard request also names the database it is showing; the server validates that
+      name and switches before running anything, so a query never runs in another database. If that database is gone, nothing runs and the page shows an error.</dd></div>
+  <div><dt>22. What happens if DROP DATABASE fails halfway?</dt>
+  <dd>It can't fail halfway any more. The folder is first <b>renamed</b> away, which is all-or-nothing on Windows; if any program is using it, the rename
+      fails and nothing is deleted. Only after a successful rename are the files deleted. This fixed a real bug where a failed delete left an empty, unusable folder.</dd></div>
+</dl>
+
+<h2><span class="num">D12.</span> Books and resources</h2>
+<table>
+  <tr><th style="width:45%">Resource</th><th>Use it for</th></tr>
+  <tr><td><i>Database System Concepts</i>, Silberschatz, Korth and Sudarshan</td><td>Standard university textbook: storage, indexing (B+ trees), query processing, transactions</td></tr>
+  <tr><td><i>Database Management Systems</i>, Ramakrishnan and Gehrke</td><td>Very clear chapters on buffer management, file organisation and tree indexes</td></tr>
+  <tr><td>CMU 15-445/645 "Intro to Database Systems" (Andy Pavlo), free lectures on YouTube</td><td>The best match for this project: buffer pools, B+ trees, query execution, logging</td></tr>
+  <tr><td><i>Database Internals</i>, Alex Petrov</td><td>Deeper treatment of B-trees, page layouts and recovery</td></tr>
+  <tr><td>SQLite documentation: "Architecture of SQLite" and "Database File Format"</td><td>See how a real small database is organised (very similar layers)</td></tr>
+  <tr><td><i>Compilers: Principles, Techniques and Tools</i> (Dragon Book), lexing and parsing chapters</td><td>Lexer, grammars, recursive descent</td></tr>
+  <tr><td>MDN Web Docs (developer.mozilla.org): HTTP, CORS, CSP, fetch</td><td>Web and security topics</td></tr>
+  <tr><td>cppreference.com</td><td>C++ standard library reference</td></tr>
+</table>
+<div class="box"><b>Final tip:</b> for every topic, practise this sentence pattern in the viva: <i>"In theory, X works like … In MiniDB I implemented
+it in <code>file.cpp</code>, and you can see it with this command …"</i>, and then show it live in MiniDB Studio.</div>
+
+</body>
+</html>
