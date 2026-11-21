@@ -24,6 +24,7 @@ using ExprPtr = std::unique_ptr<Expr>;
 struct Expr {
     ExprKind kind = ExprKind::Literal;
     Value literal;            // Literal
+    std::string table;        // Column: optional qualifier (table name or alias), "" if none
     std::string column;       // Column
     int columnIndex = -1;     // Column: resolved by bindExpr()
     BinOp binop = BinOp::Eq;  // Binary
@@ -33,7 +34,8 @@ struct Expr {
     ExprPtr right;            // Binary right side
 
     static ExprPtr makeLiteral(Value v);
-    static ExprPtr makeColumn(std::string name);
+    static ExprPtr makeColumn(std::string name, std::string table = "");
+    ExprPtr clone() const;  // deep copy
     static ExprPtr makeUnary(UnOp op, ExprPtr operand);
     static ExprPtr makeBinary(BinOp op, ExprPtr l, ExprPtr r);
     static ExprPtr makeIsNull(ExprPtr operand, bool negated);
@@ -77,18 +79,34 @@ enum class AggFunc { None, Count, Sum, Avg, Min, Max };
 
 struct SelectItem {
     AggFunc agg = AggFunc::None;
-    bool star = false;   // SELECT * or COUNT(*)
+    bool star = false;   // SELECT *, t.* or COUNT(*)
+    std::string table;   // optional qualifier: t.col, t.* or COUNT(t.col)
     std::string column;  // plain column or aggregate argument
-    std::string label() const;
+    std::string alias;   // AS name ("" if none)
+    std::string label() const;  // the alias, or the item as written
 };
 
 struct OrderItem {
-    std::string column;
+    std::string table;   // optional qualifier
+    std::string column;  // column name, or an alias from the select list
     bool desc = false;
 };
 
-struct SelectStmt {
+enum class JoinType { Inner, Left, Right, Full, Cross };
+const char* joinTypeName(JoinType t);  // "INNER JOIN", "LEFT JOIN", ...
+
+// One "<type> JOIN table [AS alias] [ON condition]" of a SELECT.
+struct JoinClause {
+    JoinType type = JoinType::Inner;
     std::string table;
+    std::string alias;  // "" if none
+    ExprPtr on;         // null for CROSS JOIN
+};
+
+struct SelectStmt {
+    std::string table;               // first table in FROM
+    std::string alias;               // its alias ("" if none)
+    std::vector<JoinClause> joins;   // further tables, joined left to right
     std::vector<SelectItem> items;
     ExprPtr where;
     std::vector<OrderItem> orderBy;

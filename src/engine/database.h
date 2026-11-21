@@ -71,6 +71,7 @@ private:
     QueryResult execDropIndex(DropIndexStmt& s);
     QueryResult execInsert(InsertStmt& s);
     QueryResult execSelect(SelectStmt& s);
+    QueryResult execJoinSelect(SelectStmt& s);  // SELECT with JOINs
     QueryResult execUpdate(UpdateStmt& s);
     QueryResult execDelete(DeleteStmt& s);
     QueryResult execShowTables();

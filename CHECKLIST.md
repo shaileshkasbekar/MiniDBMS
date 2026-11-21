@@ -1,8 +1,8 @@
 # MiniDBMS — Project Checklist
 
-Last verified: 2026-10-20. Built with GCC 15.2 (MSYS2 MinGW-w64), CMake + Ninja,
-C++17, clean build with no warnings. All 6 C++ test suites pass (58 test cases,
-about 50,000 checks), and the browser end-to-end test passes 54/54 checks (headless Chrome).
+Last verified: 2026-11-21. Built with GCC 15.2 (MSYS2 MinGW-w64), CMake + Ninja,
+C++17, clean build with no warnings. All 7 C++ test suites pass (78 test cases,
+about 50,000 checks), and the browser end-to-end test passes 60/60 checks (headless Chrome).
 
 Legend: ✅ done and covered by automated tests · 🟡 done, checked by hand only · ⬜ not done
 
@@ -33,6 +33,9 @@ Legend: ✅ done and covered by automated tests · 🟡 done, checked by hand on
 - ✅ ORDER BY (multiple columns, ASC/DESC), LIMIT
 - ✅ Aggregates COUNT(*), COUNT/SUM/AVG/MIN/MAX(col)
 - ✅ EXPLAIN, SHOW TABLES, SHOW INDEXES, DESCRIBE
+- ✅ JOINs: INNER, LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS (and `FROM a, b`), self joins, several joins in one query
+- ✅ Table aliases (`students s` / `AS s`), qualified names (`s.name`, `s.*`), column aliases (`AS name`), ORDER BY an alias
+- ✅ Ambiguous-column, unknown-alias, duplicate-alias and ON-scope errors; JOIN with WHERE, ORDER BY, LIMIT and aggregates
 - ✅ Multiple databases: CREATE DATABASE, USE, SHOW DATABASES, DROP DATABASE (one sub-folder each; `main` = data folder), in the shell and the web UI
 - ✅ DROP DATABASE is all-or-nothing (rename first, then delete); CREATE DATABASE reuses an empty leftover folder
 - ✅ Same table name in different databases is fully isolated; databases, schemas and rows survive restarts (tested)
@@ -48,6 +51,7 @@ Legend: ✅ done and covered by automated tests · 🟡 done, checked by hand on
 - ✅ Constraint and type checks run before any write (no half-applied INSERT)
 - ✅ UPDATE uniqueness checked against the final state (`SET id = id + 1` works)
 - ✅ Early stop for `LIMIT` without ORDER BY
+- ✅ Hash join for `ON a.x = b.y` (50,000 × 1,000 rows in ~30 ms), nested-loop join for other conditions; EXPLAIN shows the method
 
 ### Tools
 - 🟡 Interactive shell: multi-line input, `.help .tables .schema .timer .stats .read .exit`, `-e` and `-f` options
@@ -69,10 +73,9 @@ Legend: ✅ done and covered by automated tests · 🟡 done, checked by hand on
 
 ## Remaining work (ideas for extending the project)
 - ⬜ Transactions (BEGIN / COMMIT / ROLLBACK) and a write-ahead log for crash recovery
-- ⬜ JOINs between tables
 - ⬜ GROUP BY / HAVING
 - ⬜ Indexes on TEXT and DOUBLE columns (the B+ tree only supports 64-bit integer keys)
-- ⬜ LIKE, IN (...), column aliases (AS), expressions in the SELECT list
+- ⬜ LIKE, IN (...), expressions in the SELECT list, NATURAL JOIN / USING, sub-queries
 - ⬜ ALTER TABLE
 - ⬜ Cost-based planner using table statistics; using an index to satisfy ORDER BY
 - ⬜ Free-space map so inserts reuse space freed in older heap pages
@@ -96,3 +99,8 @@ Legend: ✅ done and covered by automated tests · 🟡 done, checked by hand on
 9. Range scans on a secondary index can read many heap pages because the index is non-clustered.
 10. The web interface uses plain HTTP on localhost (no TLS). That is fine for one machine, but it
     is not meant to be exposed on a network. A running query cannot be cancelled from the browser.
+11. **JOIN limits:** tables in a JOIN are always read with a full scan (no index is used), WHERE is
+    applied after joining, and conditions other than `a.x = b.y` use a nested loop (O(N × M); a
+    50,000 × 1,000 non-equality join takes ~5.6 s). NATURAL JOIN and USING (...) are not supported.
+12. JOIN keywords (`join`, `inner`, `left`, `right`, `full`, `outer`, `cross`, `as`, `natural`, `using`)
+    are reserved words and can no longer be used as table or column names.

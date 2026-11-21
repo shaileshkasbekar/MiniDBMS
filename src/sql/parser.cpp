@@ -13,7 +13,9 @@ const std::set<std::string> kReserved = {
     "select", "from",  "where", "insert", "into",   "values", "update", "set",     "delete",
     "create", "drop",  "table", "index",  "on",     "primary", "key",   "not",     "null",
     "and",    "or",    "is",    "between", "order", "by",     "asc",    "desc",    "limit",
-    "unique", "show",  "describe", "explain", "if", "exists"};
+    "unique", "show",  "describe", "explain", "if", "exists",
+    // JOIN syntax (reserved so "FROM a LEFT JOIN b" never reads LEFT as an alias)
+    "join",   "inner", "left",  "right",  "full",   "outer",  "cross",  "as",      "natural", "using"};
 
 bool isAggregateName(const std::string& s) {
     return s == "count" || s == "sum" || s == "avg" || s == "min" || s == "max";
@@ -278,6 +280,45 @@ Statement Parser::parseInsert() {
     return s;
 }
 
+// "[qualifier.]column". The qualifier is a table name or alias.
+void Parser::parseColumnRef(std::string& table, std::string& column, const char* what) {
+    column = expectIdentifier(what);
+    if (matchSymbol(".")) {
+        table = column;
+        column = expectIdentifier("column name after '.'");
+    }
+}
+
+std::string Parser::parseOptionalAlias() {
+    if (matchKeyword("as")) return expectIdentifier("alias after AS");
+    if (peek().type == TokenType::Identifier && !kReserved.count(peek().text)) return advance().text;
+    return "";
+}
+
+void Parser::parseTableRef(std::string& table, std::string& alias) {
+    table = expectIdentifier("table name");
+    alias = parseOptionalAlias();
+}
+
+// Recognises: [INNER] JOIN | LEFT [OUTER] JOIN | RIGHT [OUTER] JOIN |
+// FULL [OUTER] JOIN | CROSS JOIN. Returns false if no join follows.
+bool Parser::parseJoinKeyword(JoinType& type) {
+    if (isKeyword("natural")) throw DbError("NATURAL JOIN is not supported; use JOIN ... ON with an explicit condition");
+    if (matchKeyword("join")) {
+        type = JoinType::Inner;
+        return true;
+    }
+    if (matchKeyword("inner")) type = JoinType::Inner;
+    else if (matchKeyword("left")) type = JoinType::Left;
+    else if (matchKeyword("right")) type = JoinType::Right;
+    else if (matchKeyword("full")) type = JoinType::Full;
+    else if (matchKeyword("cross")) type = JoinType::Cross;
+    else return false;
+    if (type == JoinType::Left || type == JoinType::Right || type == JoinType::Full) matchKeyword("outer");
+    expectKeyword("join");
+    return true;
+}
+
 Statement Parser::parseSelect(bool explain) {
     SelectStmt s;
     s.explain = explain;
@@ -293,23 +334,48 @@ Statement Parser::parseSelect(bool explain) {
                 if (item.agg != AggFunc::Count) throw DbError("Only COUNT accepts '*' as its argument");
                 item.star = true;
             } else {
-                item.column = expectIdentifier("column name");
+                parseColumnRef(item.table, item.column, "column name");
             }
             expectSymbol(")");
+        } else if (peek().type == TokenType::Identifier && peek(1).type == TokenType::Symbol && peek(1).text == "." &&
+                   peek(2).type == TokenType::Symbol && peek(2).text == "*") {
+            item.table = expectIdentifier("table name or alias");  // t.*
+            advance();                                             // '.'
+            advance();                                             // '*'
+            item.star = true;
         } else {
-            item.column = expectIdentifier("column name or '*'");
+            parseColumnRef(item.table, item.column, "column name or '*'");
         }
+        if (!(item.star && item.agg == AggFunc::None)) item.alias = parseOptionalAlias();  // no alias for * / t.*
         s.items.push_back(std::move(item));
     } while (matchSymbol(","));
 
     expectKeyword("from");
-    s.table = expectIdentifier("table name");
+    parseTableRef(s.table, s.alias);
+    for (;;) {
+        JoinClause j;
+        if (matchSymbol(",")) {
+            j.type = JoinType::Cross;  // FROM a, b  ==  FROM a CROSS JOIN b
+        } else if (!parseJoinKeyword(j.type)) {
+            break;
+        }
+        parseTableRef(j.table, j.alias);
+        if (isKeyword("using")) throw DbError("JOIN ... USING (...) is not supported; use ON a.col = b.col");
+        if (j.type == JoinType::Cross) {
+            if (isKeyword("on")) throw DbError("CROSS JOIN does not take an ON condition (use INNER JOIN ... ON instead)");
+        } else {
+            if (!matchKeyword("on"))
+                error(std::string("ON <condition> after ") + joinTypeName(j.type) + " " + j.table);
+            j.on = parseExpr();
+        }
+        s.joins.push_back(std::move(j));
+    }
     if (matchKeyword("where")) s.where = parseExpr();
     if (matchKeyword("order")) {
         expectKeyword("by");
         do {
             OrderItem o;
-            o.column = expectIdentifier("column name");
+            parseColumnRef(o.table, o.column, "column name");
             if (matchKeyword("desc"))
                 o.desc = true;
             else
@@ -400,10 +466,9 @@ ExprPtr Parser::parseComparison() {
         ExprPtr low = parseAdditive();
         expectKeyword("and");
         ExprPtr high = parseAdditive();
-        auto copy = std::make_unique<Expr>();
         if (left->kind != ExprKind::Column && left->kind != ExprKind::Literal)
             throw DbError("BETWEEN is only supported on a column or literal");
-        *copy = Expr{left->kind, left->literal, left->column, -1, BinOp::Eq, UnOp::Not, false, nullptr, nullptr};
+        ExprPtr copy = left->clone();
         return Expr::makeBinary(BinOp::And, Expr::makeBinary(BinOp::Ge, std::move(left), std::move(low)),
                                 Expr::makeBinary(BinOp::Le, std::move(copy), std::move(high)));
     }
@@ -473,7 +538,11 @@ ExprPtr Parser::parsePrimary() {
                 advance();
                 return Expr::makeLiteral(Value::Null());
             }
-            return Expr::makeColumn(expectIdentifier("expression"));
+            {
+                std::string table, column;
+                parseColumnRef(table, column, "expression");
+                return Expr::makeColumn(std::move(column), std::move(table));
+            }
         case TokenType::Symbol:
             if (matchSymbol("(")) {
                 ExprPtr inner = parseExpr();

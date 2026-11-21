@@ -36,6 +36,10 @@ private:
     Statement parseDrop();
     Statement parseInsert();
     Statement parseSelect(bool explain);
+    void parseTableRef(std::string& table, std::string& alias);  // name [[AS] alias]
+    std::string parseOptionalAlias();                            // [[AS] alias]
+    void parseColumnRef(std::string& table, std::string& column, const char* what);  // [qualifier.]column
+    bool parseJoinKeyword(JoinType& type);                       // consumes "... JOIN"
     Statement parseUpdate();
     Statement parseDelete();
     Statement parseShow();

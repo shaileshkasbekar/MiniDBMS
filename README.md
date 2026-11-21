@@ -142,8 +142,16 @@ CREATE [UNIQUE] INDEX idx_name ON t (column);    -- INT columns
 DROP INDEX idx_name;
 
 INSERT INTO t [(col1, col2, ...)] VALUES (...), (...);
-SELECT * | col, ... | COUNT(*) | COUNT/SUM/AVG/MIN/MAX(col) FROM t
+SELECT * | col [AS name], ... | COUNT(*) | COUNT/SUM/AVG/MIN/MAX(col) FROM t [alias]
        [WHERE condition] [ORDER BY col [ASC|DESC], ...] [LIMIT n];
+
+-- JOINs (any number, joined left to right):
+SELECT s.name, d.dept_name AS dept
+FROM students s
+[INNER | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN departments d ON s.dept_id = d.dept_id
+[CROSS JOIN other]                       -- also: FROM a, b
+[WHERE ...] [ORDER BY ...] [LIMIT n];
+-- self join: FROM employees e LEFT JOIN employees m ON e.manager_id = m.employee_id
 UPDATE t SET col = expression, ... [WHERE condition];
 DELETE FROM t [WHERE condition];
 
@@ -271,6 +279,7 @@ for charts. Range scans gain less than point lookups because the index is
 | `test_parser` | Tokens, every statement type, operator precedence, BETWEEN, error messages |
 | `test_engine` | End-to-end SQL: CRUD, NULL logic, ORDER BY/LIMIT, aggregates, constraints, type checks, index vs. scan returning the same rows (randomized), EXPLAIN, persistence across restarts, DROP, data-folder lock |
 | `test_workspace` | CREATE/USE/SHOW/DROP DATABASE, isolation between databases, USE inside scripts, persistence, dropping the current database, refusal while another program uses it |
+| `test_join` | INNER, LEFT, RIGHT, FULL OUTER, CROSS and self joins; NULLs for unmatched rows; aliases and qualified names; ambiguous and duplicate column names; multiple joins; JOIN with WHERE, ORDER BY, LIMIT and aggregates; empty tables; error messages; EXPLAIN; hash join vs. nested loop on random data |
 | `test_server` | JSON escaping and parsing, HTTP parsing and limits, token / Host / Origin / method / content-type checks, static-file whitelist, real SQL through the API (results, truncation, syntax and execution errors), tables/schema/stats |
 | `tests/e2e/browser_e2e.mjs` | Headless Chrome via the DevTools Protocol: types SQL, clicks Run, and checks the displayed rows. Also checks highlighting and its alignment, result tabs, metrics, sidebar and schema, Ctrl+Enter, error messages, history, statistics, phone-width layout, and that there are no JS/CSP errors. Finally reads the data back with `minidb.exe` |
 

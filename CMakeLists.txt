@@ -40,6 +40,7 @@ add_library(minidb_core STATIC
   src/engine/expression.cpp
   src/engine/planner.cpp
   src/engine/database.cpp
+  src/engine/join.cpp
   src/engine/workspace.cpp
   src/engine/result_format.cpp
 )
@@ -75,7 +76,7 @@ target_link_libraries(minidb_server PRIVATE minidb_web)
 # Tests (run with: ctest --test-dir build --output-on-failure)
 # ---------------------------------------------------------------------------
 enable_testing()
-foreach(test_name test_storage test_btree test_parser test_engine test_workspace)
+foreach(test_name test_storage test_btree test_parser test_engine test_workspace test_join)
   add_executable(${test_name} tests/${test_name}.cpp)
   target_link_libraries(${test_name} PRIVATE minidb_core)
   add_test(NAME ${test_name} COMMAND ${test_name})

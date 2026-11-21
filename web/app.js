@@ -180,7 +180,7 @@
   const KEYWORDS = new Set(
     ("select from where insert into values update set delete create drop table index on primary key not null " +
       "and or is between order by asc desc limit unique show tables indexes describe explain if exists " +
-      "database databases use")
+      "database databases use join inner left right full outer cross as natural")
       .split(" ")
   );
   const TYPES = new Set("int integer bigint smallint double float real decimal numeric text varchar char string".split(" "));
@@ -649,6 +649,23 @@
   const EXAMPLES = [
     ["Show tables", "SHOW TABLES;"],
     ["Create & use a database", "CREATE DATABASE IF NOT EXISTS college;\nUSE college;\nSHOW DATABASES;"],
+    [
+      "JOIN: create demo tables",
+      "-- Creates a separate 'joindemo' database so your own tables are not touched.\n" +
+        "CREATE DATABASE IF NOT EXISTS joindemo;\nUSE joindemo;\n" +
+        "CREATE TABLE departments (dept_id INT PRIMARY KEY, dept_name TEXT);\n" +
+        "INSERT INTO departments VALUES (10, 'Computer'), (20, 'Mechanical'), (30, 'Civil');\n" +
+        "CREATE TABLE students (student_id INT PRIMARY KEY, name TEXT, dept_id INT);\n" +
+        "INSERT INTO students VALUES (1, 'Asha', 10), (2, 'Ravi', 20), (3, 'Meera', 10), (4, 'Kabir', NULL);\n" +
+        "CREATE TABLE employees (employee_id INT PRIMARY KEY, name TEXT, manager_id INT);\n" +
+        "INSERT INTO employees VALUES (1, 'Director', NULL), (2, 'Manager', 1), (3, 'Engineer', 2);",
+    ],
+    ["INNER JOIN", "SELECT s.name, d.dept_name\nFROM students s\nINNER JOIN departments d ON s.dept_id = d.dept_id;"],
+    ["LEFT JOIN", "SELECT s.name, d.dept_name\nFROM students s\nLEFT JOIN departments d ON s.dept_id = d.dept_id;"],
+    ["RIGHT JOIN", "SELECT s.name, d.dept_name\nFROM students s\nRIGHT JOIN departments d ON s.dept_id = d.dept_id;"],
+    ["FULL OUTER JOIN", "SELECT s.name, d.dept_name\nFROM students s\nFULL OUTER JOIN departments d ON s.dept_id = d.dept_id;"],
+    ["CROSS JOIN", "SELECT s.name, d.dept_name\nFROM students s\nCROSS JOIN departments d;"],
+    ["Self JOIN", "SELECT e.name, m.name AS manager_name\nFROM employees e\nLEFT JOIN employees m ON e.manager_id = m.employee_id;"],
     ["Create a demo table", "CREATE TABLE IF NOT EXISTS products (\n  id INT PRIMARY KEY,\n  name TEXT NOT NULL,\n  category TEXT,\n  price DOUBLE,\n  stock INT\n);"],
     [
       "Insert demo rows",

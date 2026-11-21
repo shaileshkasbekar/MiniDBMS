@@ -9,10 +9,26 @@ ExprPtr Expr::makeLiteral(Value v) {
     return e;
 }
 
-ExprPtr Expr::makeColumn(std::string name) {
+ExprPtr Expr::makeColumn(std::string name, std::string table) {
     auto e = std::make_unique<Expr>();
     e->kind = ExprKind::Column;
     e->column = std::move(name);
+    e->table = std::move(table);
+    return e;
+}
+
+ExprPtr Expr::clone() const {
+    auto e = std::make_unique<Expr>();
+    e->kind = kind;
+    e->literal = literal;
+    e->table = table;
+    e->column = column;
+    e->columnIndex = columnIndex;
+    e->binop = binop;
+    e->unop = unop;
+    e->negated = negated;
+    if (left) e->left = left->clone();
+    if (right) e->right = right->clone();
     return e;
 }
 
@@ -67,7 +83,7 @@ bool isComparison(BinOp op) {
 std::string exprToString(const Expr& e) {
     switch (e.kind) {
         case ExprKind::Literal: return e.literal.toSqlLiteral();
-        case ExprKind::Column: return e.column;
+        case ExprKind::Column: return e.table.empty() ? e.column : e.table + "." + e.column;
         case ExprKind::Unary:
             return e.unop == UnOp::Neg ? "-" + exprToString(*e.left) : "NOT " + exprToString(*e.left);
         case ExprKind::IsNull: return exprToString(*e.left) + (e.negated ? " IS NOT NULL" : " IS NULL");
@@ -88,16 +104,29 @@ std::string statementKind(const Statement& s) {
 }
 
 std::string SelectItem::label() const {
+    if (!alias.empty()) return alias;
+    const std::string target = star ? (table.empty() ? "*" : table + ".*") : (table.empty() ? column : table + "." + column);
     const char* fn = "";
     switch (agg) {
-        case AggFunc::None: return star ? "*" : column;
+        case AggFunc::None: return target;
         case AggFunc::Count: fn = "COUNT"; break;
         case AggFunc::Sum: fn = "SUM"; break;
         case AggFunc::Avg: fn = "AVG"; break;
         case AggFunc::Min: fn = "MIN"; break;
         case AggFunc::Max: fn = "MAX"; break;
     }
-    return std::string(fn) + "(" + (star ? "*" : column) + ")";
+    return std::string(fn) + "(" + target + ")";
+}
+
+const char* joinTypeName(JoinType t) {
+    switch (t) {
+        case JoinType::Inner: return "INNER JOIN";
+        case JoinType::Left: return "LEFT JOIN";
+        case JoinType::Right: return "RIGHT JOIN";
+        case JoinType::Full: return "FULL OUTER JOIN";
+        case JoinType::Cross: return "CROSS JOIN";
+    }
+    return "JOIN";
 }
 
 }  // namespace minidb

@@ -134,13 +134,47 @@ TEST(parse_database_statements) {
     CHECK_THROWS_MSG(parseSql("CREATE DATABASE select"), "expected database name");
 }
 
+TEST(parse_joins_aliases_and_qualified_names) {
+    auto stmts = parseSql(
+        "SELECT s.name AS student, d.*, COUNT(s.id) n FROM Students AS s "
+        "LEFT OUTER JOIN departments d ON s.dept_id = d.dept_id AND d.dept_id > 0 "
+        "CROSS JOIN rooms, courses c JOIN extra ON c.id = extra.id "
+        "WHERE s.age >= 18 ORDER BY d.dept_name DESC, student LIMIT 5");
+    auto& s = only<SelectStmt>(stmts);
+    CHECK_EQ(s.table, std::string("students"));
+    CHECK_EQ(s.alias, std::string("s"));
+    CHECK_EQ(s.items.size(), 3u);
+    CHECK(s.items[0].table == "s" && s.items[0].column == "name" && s.items[0].alias == "student");
+    CHECK(s.items[1].table == "d" && s.items[1].star && s.items[1].alias.empty());
+    CHECK(s.items[2].agg == AggFunc::Count && s.items[2].table == "s" && s.items[2].alias == "n");
+    CHECK_EQ(s.items[2].label(), std::string("n"));
+    CHECK_EQ(s.joins.size(), 4u);
+    CHECK(s.joins[0].type == JoinType::Left && s.joins[0].table == "departments" && s.joins[0].alias == "d");
+    CHECK_EQ(exprToString(*s.joins[0].on), std::string("((s.dept_id = d.dept_id) AND (d.dept_id > 0))"));
+    CHECK(s.joins[1].type == JoinType::Cross && s.joins[1].table == "rooms" && !s.joins[1].on);
+    CHECK(s.joins[2].type == JoinType::Cross && s.joins[2].table == "courses" && s.joins[2].alias == "c");  // comma
+    CHECK(s.joins[3].type == JoinType::Inner && s.joins[3].alias.empty());
+    CHECK_EQ(exprToString(*s.where), std::string("(s.age >= 18)"));
+    CHECK(s.orderBy[0].table == "d" && s.orderBy[0].desc && s.orderBy[1].column == "student");
+    for (const char* kw : {"INNER JOIN", "RIGHT JOIN", "RIGHT OUTER JOIN", "FULL JOIN", "FULL OUTER JOIN"}) {
+        auto j = parseSql(std::string("SELECT * FROM a ") + kw + " b ON a.x = b.x");
+        CHECK_EQ(std::get<SelectStmt>(j[0]).joins.size(), 1u);
+    }
+    CHECK_THROWS_MSG(parseSql("SELECT * FROM a JOIN b"), "expected ON <condition>");
+    CHECK_THROWS_MSG(parseSql("SELECT * FROM a CROSS JOIN b ON a.x = b.x"), "CROSS JOIN does not take an ON");
+    CHECK_THROWS_MSG(parseSql("SELECT * FROM a FULL OUTER b ON a.x = b.x"), "expected JOIN");
+    CHECK_THROWS_MSG(parseSql("SELECT a. FROM a"), "column name after '.'");
+    CHECK_THROWS_MSG(parseSql("SELECT * AS x FROM a"), "expected FROM");  // * cannot have an alias
+}
+
 TEST(parse_errors_are_reported) {
     CHECK_THROWS_MSG(parseSql("SELEC * FROM t"), "expected a statement");
     CHECK_THROWS_MSG(parseSql("SELECT * t"), "expected FROM");
     CHECK_THROWS_MSG(parseSql("SELECT * FROM t WHERE"), "near end of input");
     CHECK_THROWS_MSG(parseSql("INSERT INTO t VALUES (1, 2"), "expected ')'");
     CHECK_THROWS_MSG(parseSql("SELECT * FROM t LIMIT -1"), "LIMIT");
-    CHECK_THROWS_MSG(parseSql("SELECT * FROM t extra"), "';' or end of statement");
+    // "FROM t extra" is now a table alias (standard SQL); more words after it are still an error.
+    CHECK_THROWS_MSG(parseSql("SELECT * FROM t extra junk"), "';' or end of statement");
     CHECK_THROWS_MSG(parseSql("SELECT 99999999999999999999 FROM t"), "expected column name");
     CHECK_THROWS_MSG(parseSql("SELECT * FROM t WHERE a = 99999999999999999999"), "out of range");
     CHECK(parseSql("   ;  -- only a comment\n").empty());

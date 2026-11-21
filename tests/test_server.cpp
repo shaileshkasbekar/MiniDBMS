@@ -262,6 +262,24 @@ TEST(api_databases_survive_a_server_restart) {
     CHECK(contains(r.body, "\"database\":\"college\""));
 }
 
+TEST(api_runs_join_queries_through_the_engine) {
+    Workspace ws(mtest::freshDir("web_join"));
+    WebApi api(ws, {kToken, makeWebDir(), kPort, 100});
+    query(api, "CREATE TABLE students (student_id INT PRIMARY KEY, name TEXT, dept_id INT);"
+               "CREATE TABLE departments (dept_id INT PRIMARY KEY, dept_name TEXT);"
+               "INSERT INTO students VALUES (1, 'Asha', 10), (2, 'Kabir', NULL);"
+               "INSERT INTO departments VALUES (10, 'Computer');");
+    HttpResponse r = query(api, "SELECT s.name, d.dept_name AS dept FROM students s LEFT JOIN departments d "
+                                "ON s.dept_id = d.dept_id ORDER BY s.student_id");
+    CHECK(contains(r.body, "\"ok\":true"));
+    CHECK(contains(r.body, "\"columns\":[\"s.name\",\"dept\"]"));
+    CHECK(contains(r.body, "\"rows\":[[\"Asha\",\"Computer\"],[\"Kabir\",null]]"));  // NULL as JSON null
+    CHECK(contains(r.body, "students s LEFT JOIN departments d [hash join]"));
+    r = query(api, "SELECT dept_id FROM students s JOIN departments d ON s.dept_id = d.dept_id");
+    CHECK(contains(r.body, "\"ok\":false"));
+    CHECK(contains(r.body, "is ambiguous"));
+}
+
 // ---------------------------------------------------------------------------
 // Database selection: every request names the database the page shows.
 // ---------------------------------------------------------------------------

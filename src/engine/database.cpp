@@ -1,11 +1,13 @@
 #include "engine/database.h"
 
 #include <algorithm>
+#include <map>
 #include <filesystem>
 #include <set>
 #include <unordered_set>
 
 #include "engine/expression.h"
+#include "engine/join.h"
 #include "sql/parser.h"
 #include "storage/record.h"
 
@@ -411,113 +413,113 @@ QueryResult Database::execInsert(InsertStmt& s) {
     return r;
 }
 
-QueryResult Database::execSelect(SelectStmt& s) {
-    TableHandle& t = table(s.table);
-    const std::vector<Column>& cols = t.schema.columns;
-    if (s.where) bindExpr(*s.where, t.schema);
+// ----------------------------------------------------------------- SELECT
 
-    // Resolve the select list.
-    struct OutItem {
-        AggFunc agg;
-        bool star;
-        int column;  // -1 for COUNT(*)
-    };
+namespace {
+
+// One output column of a SELECT: a column position in the (combined) row, or
+// an aggregate over one.
+struct OutItem {
+    AggFunc agg;
+    bool star;      // COUNT(*)
+    size_t column;  // unused for COUNT(*)
+};
+
+// The resolved shape of a SELECT: output columns, their labels and the sort keys.
+struct SelectShape {
     std::vector<OutItem> out;
-    QueryResult r;
-    bool hasAgg = false, hasPlain = false;
+    std::vector<std::string> labels;
+    bool hasAgg = false;
+    std::vector<std::pair<size_t, bool>> order;  // row position, descending
+};
+
+SelectShape resolveSelectShape(const SelectStmt& s, const Scope& scope, bool joinQuery) {
+    SelectShape sh;
+    bool hasPlain = false;
+    std::map<std::string, size_t> aliasToOut;
     for (const SelectItem& item : s.items) {
-        if (item.agg == AggFunc::None && item.star) {
-            for (size_t c = 0; c < cols.size(); ++c) {
-                out.push_back({AggFunc::None, false, static_cast<int>(c)});
-                r.columns.push_back(cols[c].name);
+        if (item.agg == AggFunc::None && item.star) {  // * or t.*
+            size_t first = 0, count = scope.width();
+            if (!item.table.empty()) {
+                const Scope::Source* src = scope.findSource(item.table);
+                if (!src) throw DbError("Unknown table or alias '" + item.table + "' in " + item.table + ".*");
+                first = src->first;
+                count = src->count;
+            }
+            for (size_t c = first; c < first + count; ++c) {
+                sh.out.push_back({AggFunc::None, false, c});
+                const std::string& name = scope.columns()[c].name;
+                // In a join, a name that exists in several tables is labelled t.name.
+                sh.labels.push_back(joinQuery && scope.isDuplicateName(name) ? scope.qualifiedName(c) : name);
             }
             hasPlain = true;
             continue;
         }
-        int col = -1;
-        if (!item.star) {
-            col = t.schema.findColumn(item.column);
-            if (col < 0) throw DbError("Unknown column '" + item.column + "' in table '" + s.table + "'");
-        }
-        if ((item.agg == AggFunc::Sum || item.agg == AggFunc::Avg) &&
-            cols[static_cast<size_t>(col)].type == DataType::Text)
+        size_t col = 0;
+        if (!item.star) col = scope.resolve(item.table, item.column);
+        if ((item.agg == AggFunc::Sum || item.agg == AggFunc::Avg) && scope.columns()[col].type == DataType::Text)
             throw DbError(item.label() + " requires a numeric column");
-        (item.agg == AggFunc::None ? hasPlain : hasAgg) = true;
-        out.push_back({item.agg, item.star, col});
-        r.columns.push_back(item.label());
+        (item.agg == AggFunc::None ? hasPlain : sh.hasAgg) = true;
+        sh.out.push_back({item.agg, item.star, col});
+        sh.labels.push_back(item.label());
+        if (!item.alias.empty()) aliasToOut[item.alias] = sh.out.size() - 1;
     }
-    if (hasAgg && hasPlain) throw DbError("Cannot mix aggregate functions and plain columns (GROUP BY is not supported)");
+    if (sh.hasAgg && hasPlain)
+        throw DbError("Cannot mix aggregate functions and plain columns (GROUP BY is not supported)");
 
-    std::vector<std::pair<size_t, bool>> order;  // column, descending
     for (const OrderItem& o : s.orderBy) {
-        int col = t.schema.findColumn(o.column);
-        if (col < 0) throw DbError("Unknown column '" + o.column + "' in ORDER BY");
-        order.emplace_back(static_cast<size_t>(col), o.desc);
-    }
-    if (s.limit && *s.limit < 0) throw DbError("LIMIT must not be negative");
-
-    const AccessPlan plan = planFor(t, s.where.get());
-    r.accessPath = describeAccess(plan, t.schema);
-
-    if (s.explain) {
-        QueryResult e;
-        e.columns = {"step", "detail"};
-        e.rows.push_back({Value::Text("access"), Value::Text(r.accessPath)});
-        if (s.where) e.rows.push_back({Value::Text("filter"), Value::Text(exprToString(*s.where))});
-        if (hasAgg) e.rows.push_back({Value::Text("aggregate"), Value::Text("single group over all matching rows")});
-        if (!order.empty()) {
-            std::string desc;
-            for (const OrderItem& o : s.orderBy) desc += (desc.empty() ? "" : ", ") + o.column + (o.desc ? " DESC" : " ASC");
-            e.rows.push_back({Value::Text("sort"), Value::Text(desc)});
+        auto alias = o.table.empty() ? aliasToOut.find(o.column) : aliasToOut.end();
+        if (alias != aliasToOut.end()) {  // ORDER BY <alias from the select list>
+            const OutItem& it = sh.out[alias->second];
+            if (it.agg != AggFunc::None) throw DbError("ORDER BY an aggregate is not supported (the result has one row)");
+            sh.order.emplace_back(it.column, o.desc);
+            continue;
         }
-        if (s.limit) e.rows.push_back({Value::Text("limit"), Value::Text(std::to_string(*s.limit))});
-        return e;
+        try {
+            sh.order.emplace_back(scope.resolve(o.table, o.column), o.desc);
+        } catch (const DbError& e) {
+            throw DbError(std::string(e.what()) + " (in ORDER BY)");
+        }
     }
+    return sh;
+}
 
-    // Fetch matching rows. Without ORDER BY / aggregates we can stop at LIMIT.
-    const bool stopEarly = s.limit && order.empty() && !hasAgg;
-    std::vector<Row> matched;
-    if (!(stopEarly && *s.limit == 0)) {
-        r.rowsExamined = scanRows(t, plan, [&](RowId, Row& row) {
-            if (s.where && !isTrue(evalExpr(*s.where, row))) return true;
-            matched.push_back(std::move(row));
-            return !(stopEarly && matched.size() >= static_cast<size_t>(*s.limit));
-        });
-    }
+void sortRows(std::vector<Row>& rows, const std::vector<std::pair<size_t, bool>>& order) {
+    if (order.empty()) return;
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
+        for (const auto& [col, desc] : order) {
+            const Value& x = a[col];
+            const Value& y = b[col];
+            int c;
+            if (x.isNull() || y.isNull())
+                c = x.isNull() == y.isNull() ? 0 : (x.isNull() ? -1 : 1);  // NULLs first
+            else
+                c = x.compare(y);
+            if (c != 0) return desc ? c > 0 : c < 0;
+        }
+        return false;
+    });
+}
 
-    if (!order.empty()) {
-        std::stable_sort(matched.begin(), matched.end(), [&](const Row& a, const Row& b) {
-            for (const auto& [col, desc] : order) {
-                const Value& x = a[col];
-                const Value& y = b[col];
-                int c;
-                if (x.isNull() || y.isNull())
-                    c = x.isNull() == y.isNull() ? 0 : (x.isNull() ? -1 : 1);  // NULLs first
-                else
-                    c = x.compare(y);
-                if (c != 0) return desc ? c > 0 : c < 0;
-            }
-            return false;
-        });
-    }
-
-    if (hasAgg) {
+// Aggregates or projects the matching rows (already sorted) into `r`.
+QueryResult finishSelect(const SelectShape& sh, std::vector<Row>& matched, const std::optional<int64_t>& limit,
+                         const Scope& scope, QueryResult r) {
+    if (sh.hasAgg) {
         Row result;
-        for (const OutItem& o : out) {
+        for (const OutItem& o : sh.out) {
             if (o.agg == AggFunc::Count) {
                 uint64_t n = 0;
                 for (const Row& row : matched)
-                    if (o.star || !row[static_cast<size_t>(o.column)].isNull()) ++n;
+                    if (o.star || !row[o.column].isNull()) ++n;
                 result.push_back(Value::Int(static_cast<int64_t>(n)));
                 continue;
             }
-            const size_t col = static_cast<size_t>(o.column);
             Value acc;
             uint64_t n = 0;
             double sum = 0;
             int64_t isum = 0;
             for (const Row& row : matched) {
-                const Value& v = row[col];
+                const Value& v = row[o.column];
                 if (v.isNull()) continue;
                 ++n;
                 if (o.agg == AggFunc::Sum || o.agg == AggFunc::Avg) {
@@ -530,7 +532,7 @@ QueryResult Database::execSelect(SelectStmt& s) {
             if (n == 0) {
                 result.push_back(Value::Null());
             } else if (o.agg == AggFunc::Sum) {
-                result.push_back(cols[col].type == DataType::Int ? Value::Int(isum) : Value::Double(sum));
+                result.push_back(scope.columns()[o.column].type == DataType::Int ? Value::Int(isum) : Value::Double(sum));
             } else if (o.agg == AggFunc::Avg) {
                 result.push_back(Value::Double(sum / static_cast<double>(n)));
             } else {
@@ -538,19 +540,173 @@ QueryResult Database::execSelect(SelectStmt& s) {
             }
         }
         r.rows.push_back(std::move(result));
-        if (s.limit && *s.limit == 0) r.rows.clear();
+        if (limit && *limit == 0) r.rows.clear();
         return r;
     }
 
-    if (s.limit && matched.size() > static_cast<size_t>(*s.limit)) matched.resize(static_cast<size_t>(*s.limit));
+    if (limit && matched.size() > static_cast<size_t>(*limit)) matched.resize(static_cast<size_t>(*limit));
     r.rows.reserve(matched.size());
     for (Row& row : matched) {
         Row projected;
-        projected.reserve(out.size());
-        for (const OutItem& o : out) projected.push_back(std::move(row[static_cast<size_t>(o.column)]));
+        projected.reserve(sh.out.size());
+        for (const OutItem& o : sh.out) projected.push_back(row[o.column]);  // copy: t.col may appear twice
         r.rows.push_back(std::move(projected));
     }
     return r;
+}
+
+// EXPLAIN output: the access/join steps, then filter, aggregate, sort, limit.
+QueryResult explainSelect(const std::vector<std::pair<std::string, std::string>>& steps, const SelectStmt& s,
+                          bool hasAgg) {
+    QueryResult e;
+    e.columns = {"step", "detail"};
+    for (const auto& [step, detail] : steps) e.rows.push_back({Value::Text(step), Value::Text(detail)});
+    if (s.where) e.rows.push_back({Value::Text("filter"), Value::Text(exprToString(*s.where))});
+    if (hasAgg) e.rows.push_back({Value::Text("aggregate"), Value::Text("single group over all matching rows")});
+    if (!s.orderBy.empty()) {
+        std::string desc;
+        for (const OrderItem& o : s.orderBy)
+            desc += (desc.empty() ? "" : ", ") + (o.table.empty() ? "" : o.table + ".") + o.column + (o.desc ? " DESC" : " ASC");
+        e.rows.push_back({Value::Text("sort"), Value::Text(desc)});
+    }
+    if (s.limit) e.rows.push_back({Value::Text("limit"), Value::Text(std::to_string(*s.limit))});
+    return e;
+}
+
+}  // namespace
+
+QueryResult Database::execSelect(SelectStmt& s) {
+    if (s.limit && *s.limit < 0) throw DbError("LIMIT must not be negative");
+    if (!s.joins.empty()) return execJoinSelect(s);
+
+    TableHandle& t = table(s.table);
+    const Scope scope = Scope::forTable(t.schema, s.alias);
+    if (s.where) bindExpr(*s.where, scope);
+    const SelectShape sh = resolveSelectShape(s, scope, false);
+    QueryResult r;
+    r.columns = sh.labels;
+
+    const AccessPlan plan = planFor(t, s.where.get());
+    r.accessPath = describeAccess(plan, t.schema);
+    if (s.explain) return explainSelect({{"access", r.accessPath}}, s, sh.hasAgg);
+
+    // Fetch matching rows. Without ORDER BY / aggregates we can stop at LIMIT.
+    const bool stopEarly = s.limit && sh.order.empty() && !sh.hasAgg;
+    std::vector<Row> matched;
+    if (!(stopEarly && *s.limit == 0)) {
+        r.rowsExamined = scanRows(t, plan, [&](RowId, Row& row) {
+            if (s.where && !isTrue(evalExpr(*s.where, row))) return true;
+            matched.push_back(std::move(row));
+            return !(stopEarly && matched.size() >= static_cast<size_t>(*s.limit));
+        });
+    }
+    sortRows(matched, sh.order);
+    return finishSelect(sh, matched, s.limit, scope, std::move(r));
+}
+
+// SELECT with JOINs. Tables are joined left to right: the rows produced so far
+// (the "left" side) are joined with the next table (the "right" side). Each
+// result row is the left row's values followed by the right row's values, so
+// every column keeps one position that bindExpr() resolves in advance, and
+// the existing evaluator, sorting and aggregation work unchanged.
+QueryResult Database::execJoinSelect(SelectStmt& s) {
+    // 1. The tables in FROM order and the layout of the combined row.
+    struct Ref {
+        TableHandle* t;
+        std::string alias;
+    };
+    std::vector<Ref> refs{{&table(s.table), s.alias}};
+    for (const JoinClause& j : s.joins) refs.push_back({&table(j.table), j.alias});
+    Scope scope;
+    for (const Ref& ref : refs) scope.addSource(ref.t->schema.name, ref.alias, ref.t->schema.columns);
+    auto sourceName = [&](size_t i) {
+        const Scope::Source& src = scope.sources()[i];
+        return src.qualifier == src.table ? src.table : src.table + " " + src.qualifier;
+    };
+
+    // 2. Bind each ON condition. It may use the tables joined so far plus the
+    //    new one (standard SQL), never a table that is joined later.
+    std::vector<JoinMethod> methods;
+    Scope prefix;
+    prefix.addSource(refs[0].t->schema.name, refs[0].alias, refs[0].t->schema.columns);
+    for (size_t k = 0; k < s.joins.size(); ++k) {
+        const size_t leftWidth = prefix.width();
+        prefix.addSource(refs[k + 1].t->schema.name, refs[k + 1].alias, refs[k + 1].t->schema.columns);
+        JoinClause& j = s.joins[k];
+        if (!j.on) {
+            methods.push_back(JoinMethod{});  // CROSS JOIN: every combination
+            continue;
+        }
+        try {
+            bindExpr(*j.on, prefix);
+        } catch (const DbError&) {
+            ExprPtr probe = j.on->clone();
+            bool usesLaterTable = true;
+            try {
+                bindExpr(*probe, scope);
+            } catch (const DbError&) {
+                usesLaterTable = false;
+            }
+            if (usesLaterTable)
+                throw DbError(std::string("The ON condition of ") + joinTypeName(j.type) + " " + sourceName(k + 1) +
+                              " uses a table that is joined later; ON may only use tables listed before it");
+            throw;
+        }
+        methods.push_back(chooseJoinMethod(j.on.get(), leftWidth, prefix));
+    }
+    if (s.where) bindExpr(*s.where, scope);
+    const SelectShape sh = resolveSelectShape(s, scope, true);
+
+    QueryResult r;
+    r.columns = sh.labels;
+    r.accessPath = sourceName(0);
+    for (size_t k = 0; k < s.joins.size(); ++k)
+        r.accessPath += std::string(" ") + joinTypeName(s.joins[k].type) + " " + sourceName(k + 1) + " [" +
+                        methods[k].describe() + "]";
+
+    if (s.explain) {
+        std::vector<std::pair<std::string, std::string>> steps;
+        for (size_t i = 0; i < refs.size(); ++i) steps.emplace_back("scan", "FULL TABLE SCAN on " + sourceName(i));
+        for (size_t k = 0; k < s.joins.size(); ++k) {
+            const JoinClause& j = s.joins[k];
+            std::string detail = std::string(joinTypeName(j.type)) + " " + sourceName(k + 1) + ": " + methods[k].describe();
+            if (methods[k].hash)
+                detail += " on " + scope.qualifiedName(methods[k].leftKey) + " = " + scope.qualifiedName(methods[k].rightKey);
+            detail += j.on ? ", condition " + exprToString(*j.on) : " (every combination of rows)";
+            steps.emplace_back("join", detail);
+        }
+        return explainSelect(steps, s, sh.hasAgg);
+    }
+
+    // 3. Read each table (a self join reads it twice) and join left to right.
+    auto readAll = [&](TableHandle& t) {
+        std::vector<Row> rows;
+        r.rowsExamined += scanRows(t, AccessPlan{}, [&](RowId, Row& row) {
+            rows.push_back(std::move(row));
+            return true;
+        });
+        return rows;
+    };
+    std::vector<Row> current = readAll(*refs[0].t);
+    size_t width = refs[0].t->schema.columns.size();
+    for (size_t k = 0; k < s.joins.size(); ++k) {
+        const std::vector<Row> right = readAll(*refs[k + 1].t);
+        const size_t rightWidth = refs[k + 1].t->schema.columns.size();
+        current = joinRows(current, width, right, rightWidth, s.joins[k].type, s.joins[k].on.get(), methods[k]);
+        width += rightWidth;
+    }
+
+    // 4. WHERE runs after the joins (so it also sees the NULLs of outer joins),
+    //    then sort / aggregate / LIMIT / project exactly as for one table.
+    std::vector<Row> matched;
+    if (s.where) {
+        for (Row& row : current)
+            if (isTrue(evalExpr(*s.where, row))) matched.push_back(std::move(row));
+    } else {
+        matched = std::move(current);
+    }
+    sortRows(matched, sh.order);
+    return finishSelect(sh, matched, s.limit, scope, std::move(r));
 }
 
 QueryResult Database::execUpdate(UpdateStmt& s) {

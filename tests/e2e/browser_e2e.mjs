@@ -314,6 +314,36 @@ async function main() {
     check(dbRows.join(",") === "main:*,college:", `SHOW DATABASES lists both, marks current (${dbRows.join(", ")})`);
     await cdp.screenshot(path.join(shotsDir, "5-databases.png"));
 
+    // 10b. JOIN typed in the editor, executed by the C++ engine, shown in the result grid.
+    console.log("\nJOIN queries:");
+    await cdp.typeInto(
+      "#sql",
+      "CREATE TABLE branches (branch TEXT, hod TEXT);\nINSERT INTO branches VALUES ('CSE', 'Dr. Rao'), ('ME', 'Dr. Shah');\n" +
+        "SELECT s.name, b.hod AS head FROM students s\nLEFT JOIN branches b ON s.branch = b.branch\nORDER BY s.roll_no;"
+    );
+    check((await cdp.eval(`[...document.querySelectorAll("#highlight .tok-keyword")].map(e => e.textContent).join(" ")`)).includes("LEFT JOIN"),
+      "JOIN keywords are highlighted");
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`document.getElementById("mPlan").textContent.includes("JOIN")`), "join result");
+    const joinGrid = await cdp.eval(`({
+      headers: [...document.querySelectorAll("#resultBody th")].map(t => t.textContent),
+      rows: [...document.querySelectorAll("#resultBody tbody tr")].map(tr => [...tr.children].slice(1).map(td => td.textContent)),
+      nulls: document.querySelectorAll("#resultBody td.null").length,
+      plan: document.getElementById("mPlan").textContent,
+    })`);
+    check(JSON.stringify(joinGrid.headers) === JSON.stringify(["#", "s.name", "head"]), "JOIN result columns (qualified name + AS alias)");
+    check(
+      JSON.stringify(joinGrid.rows) === JSON.stringify([["Aarav", "Dr. Rao"], ["Diya", "NULL"], ["Kabir <b>", "NULL"], ["Ishita", "Dr. Rao"]]),
+      "LEFT JOIN rows from the engine, unmatched rows as NULL"
+    );
+    check(joinGrid.nulls === 2, "NULLs of the outer join shown as NULL cells");
+    check(joinGrid.plan === "students s LEFT JOIN branches b [hash join]", `access path shows the join method (${joinGrid.plan})`);
+    await cdp.typeInto("#sql", "SELECT branch FROM students s JOIN branches b ON s.branch = b.branch;");
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`document.getElementById("errorBox").textContent.includes("ambiguous")`), "ambiguous error");
+    check(true, "ambiguous column in a JOIN shows a clear error");
+    await cdp.screenshot(path.join(shotsDir, "6-join.png"));
+
     // 11. Same table name in two databases, then a server restart while the page stays open.
     console.log("\nIsolation and server restart:");
     await cdp.eval(`(() => { const s = document.getElementById("dbSelect"); s.value = "college"; s.dispatchEvent(new Event("change")); })()`);

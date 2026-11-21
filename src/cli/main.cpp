@@ -40,8 +40,11 @@ const char* kHelp = R"(MiniDB commands
   CREATE [UNIQUE] INDEX idx ON t (column);      -- INT columns only
   DROP INDEX idx;
   INSERT INTO t [(col, ...)] VALUES (...), (...);
-  SELECT * | col, ... | COUNT(*) | SUM/AVG/MIN/MAX(col) FROM t
+  SELECT * | col [AS name], ... | COUNT(*) | SUM/AVG/MIN/MAX(col) FROM t
          [WHERE condition] [ORDER BY col [ASC|DESC], ...] [LIMIT n];
+  SELECT s.name, d.dept_name FROM students s
+         [INNER | LEFT | RIGHT | FULL [OUTER]] JOIN departments d ON s.dept_id = d.dept_id
+         [CROSS JOIN t2] ...                    -- also FROM a, b  and self joins (two aliases)
   UPDATE t SET col = expr, ... [WHERE condition];
   DELETE FROM t [WHERE condition];
   EXPLAIN SELECT ...;                           -- show the query plan

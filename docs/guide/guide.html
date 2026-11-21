@@ -133,13 +133,13 @@ query planner) is written from scratch in C++17 using only the standard library.
 <table>
   <tr><th style="width:32%">Feature</th><th>What it means</th></tr>
   <tr><td>SQL commands</td><td><code>CREATE/DROP DATABASE</code>, <code>USE</code>, <code>CREATE/DROP TABLE</code>, <code>CREATE/DROP INDEX</code>, <code>INSERT</code>, <code>SELECT</code>
-      (WHERE, ORDER BY, LIMIT, COUNT/SUM/AVG/MIN/MAX), <code>UPDATE</code>, <code>DELETE</code>, <code>EXPLAIN</code>, <code>SHOW</code>, <code>DESCRIBE</code></td></tr>
+      (WHERE, ORDER BY, LIMIT, COUNT/SUM/AVG/MIN/MAX, <b>INNER/LEFT/RIGHT/FULL/CROSS JOIN</b>), <code>UPDATE</code>, <code>DELETE</code>, <code>EXPLAIN</code>, <code>SHOW</code>, <code>DESCRIBE</code></td></tr>
   <tr><td>Data types and constraints</td><td>INT, DOUBLE, TEXT; PRIMARY KEY, UNIQUE, NOT NULL; full SQL NULL logic</td></tr>
   <tr><td>Persistent storage</td><td>Data is kept in 4 KB pages in files, with an LRU buffer cache. It survives restarts.</td></tr>
   <tr><td>B+ tree index</td><td>Disk-based, with node splits, merges and borrowing. 100,000 keys fit in a tree only 3 levels deep.</td></tr>
   <tr><td>Query planner</td><td>Chooses between an index lookup, an index range scan and a full table scan. EXPLAIN shows the choice.</td></tr>
   <tr><td>Two user interfaces</td><td>A command-line shell (<code>minidb.exe</code>) and a web dashboard (<code>minidb_server.exe</code> + browser)</td></tr>
-  <tr><td>Quality</td><td>58 C++ test cases (about 50,000 checks), a 54-check browser test, and a benchmark tool</td></tr>
+  <tr><td>Quality</td><td>78 C++ test cases (about 50,000 checks), a 60-check browser test, and a benchmark tool</td></tr>
 </table>
 
 <h2><span class="num">A2.</span> Running the project: every command explained</h2>
@@ -457,6 +457,38 @@ It combines the bounds (for example <code>id &gt;= 10 AND id &lt; 20</code>) and
 <p>The full WHERE clause is always checked again on every row, so the plan only changes <b>speed</b>, never the <b>answer</b>. Run
 <code>EXPLAIN SELECT …</code> to see the plan.</p>
 
+<h3>JOINs: combining tables</h3>
+<p>A JOIN combines rows from two tables. MiniDB supports all six kinds. In the examples, <code>students</code> has Asha (dept 10), Ravi (dept 20) and
+Kabir (no department, NULL), and <code>departments</code> has 10 Computer, 20 Mechanical and 30 Civil (no students).</p>
+<table>
+  <tr><th style="width:21%">JOIN type</th><th style="width:37%">Returns</th><th>Result of <code>… ON s.dept_id = d.dept_id</code></th></tr>
+  <tr><td><code>[INNER] JOIN</code></td><td>Only pairs where ON is true</td><td>Asha–Computer, Ravi–Mechanical</td></tr>
+  <tr><td><code>LEFT [OUTER] JOIN</code></td><td>INNER + every left row without a match (right side NULL)</td><td>… + Kabir–NULL</td></tr>
+  <tr><td><code>RIGHT [OUTER] JOIN</code></td><td>INNER + every right row without a match (left side NULL)</td><td>… + NULL–Civil</td></tr>
+  <tr><td><code>FULL [OUTER] JOIN</code></td><td>INNER + unmatched rows of <i>both</i> sides</td><td>… + Kabir–NULL + NULL–Civil</td></tr>
+  <tr><td><code>CROSS JOIN</code> / <code>FROM a, b</code></td><td>Every combination (Cartesian product); no ON</td><td>3 × 3 = 9 rows</td></tr>
+  <tr><td>Self join</td><td>A table joined with itself, using two aliases</td><td><code>employees e LEFT JOIN employees m ON e.manager_id = m.employee_id</code></td></tr>
+</table>
+<p><b>How it works inside</b> (<code>execJoinSelect</code> in <code>database.cpp</code>, algorithms in <code>join.cpp</code>):</p>
+<ol>
+  <li><b>Parsing:</b> the parser reads <code>FROM students s LEFT JOIN departments d ON …</code> into a <code>SelectStmt</code> with a list of
+      <code>JoinClause</code>s (type, table, alias, ON expression). Column names may be qualified (<code>s.name</code>), and items may have <code>AS</code> aliases.</li>
+  <li><b>Combined row:</b> the joined row is the left table's columns followed by the right table's. A <code>Scope</code> object records
+      which alias owns which positions, so <code>bindExpr</code> turns <code>d.dept_name</code> into a fixed position and the <i>existing</i>
+      expression evaluator, sorting and aggregation work unchanged.</li>
+  <li><b>Name checks:</b> an unqualified name that exists in two tables is rejected as <b>ambiguous</b> ("write s.dept_id or d.dept_id").
+      An unknown alias, the same alias used twice, or an ON that uses a later table are also clear errors.</li>
+  <li><b>Join algorithm:</b> if ON contains <code>left_col = right_col</code>, MiniDB uses a <b>hash join</b>: it builds a hash table on the new
+      table's key column, then each left row only looks at rows with the same key, O(N + M). Otherwise it uses a <b>nested-loop join</b>,
+      which tries every pair, O(N × M). The full ON condition is always checked. 50,000 × 1,000 rows take about 30 ms with the hash join.</li>
+  <li><b>Outer joins:</b> LEFT/FULL add each left row that matched nothing, padded with NULLs; RIGHT/FULL add each right row that matched nothing.</li>
+  <li><b>Several joins</b> run left to right: <code>((students ⋈ departments) ⋈ courses)</code>.</li>
+  <li><b>WHERE, ORDER BY, LIMIT and aggregates</b> run on the joined rows, so <code>WHERE d.dept_id IS NULL</code> finds students without a department.</li>
+</ol>
+<p><code>EXPLAIN</code> shows each table scan and each join with its method, e.g.
+<code>LEFT JOIN departments d: hash join on s.dept_id = d.dept_id</code>. The dashboard's access-path box shows
+<code>students s LEFT JOIN departments d [hash join]</code>.</p>
+
 <h2><span class="num">A9.</span> Multiple databases and the folder lock</h2>
 <p>MiniDB stores each database as a <b>folder</b>, which is also how MySQL does it.</p>
 <pre>data\                     ← database "main" (the default; it cannot be dropped)
@@ -519,11 +551,12 @@ There is no other database or framework involved.</p>
   <tr><th style="width:20%">Test suite</th><th style="width:10%">Tests</th><th>What it proves</th></tr>
   <tr><td>test_storage</td><td>6</td><td>Value comparison, row encoding, pager eviction and persistence, heap operations; 20,000 random operations checked against a simple model</td></tr>
   <tr><td>test_btree</td><td>7</td><td>Splits, merges, duplicates, ranges, persistence, page reuse; randomized tests against <code>std::set</code> with a full structural check</td></tr>
-  <tr><td>test_parser</td><td>8</td><td>Every statement type, precedence, error messages</td></tr>
+  <tr><td>test_parser</td><td>9</td><td>Every statement type including JOINs and aliases, precedence, error messages</td></tr>
   <tr><td>test_engine</td><td>10</td><td>Full SQL behaviour, NULL logic, constraints, index vs. scan giving identical answers, persistence, lock</td></tr>
   <tr><td>test_workspace</td><td>16</td><td>CREATE/USE/SHOW/DROP DATABASE, isolation of same-named tables, persistence after restart, safe DROP, saved selection and its validation</td></tr>
-  <tr><td>test_server</td><td>11</td><td>JSON, HTTP parsing, all security checks, real SQL through the API, per-request database selection, restart</td></tr>
-  <tr><td>browser test</td><td>54 checks</td><td>Headless Chrome types SQL, clicks Run and reads the displayed rows; restarts the server, refreshes the page, simulates a second tab and a dropped database; then the CLI reads the same data back from disk</td></tr>
+  <tr><td>test_join</td><td>18</td><td>All six JOIN types, NULLs for unmatched rows, aliases, ambiguous and duplicate columns, multiple joins, JOIN with WHERE/ORDER BY/LIMIT/aggregates, empty tables, errors, EXPLAIN, hash join = nested loop on random data</td></tr>
+  <tr><td>test_server</td><td>12</td><td>JSON, HTTP parsing, all security checks, real SQL through the API, per-request database selection, restart</td></tr>
+  <tr><td>browser test</td><td>60 checks</td><td>Headless Chrome types SQL, clicks Run and reads the displayed rows; restarts the server, refreshes the page, simulates a second tab and a dropped database; then the CLI reads the same data back from disk</td></tr>
 </table>
 <p><b>Benchmark</b> (100,000 rows, inserted in random order, on this laptop):</p>
 <table>
@@ -544,7 +577,7 @@ next to each other in the index are spread over many heap pages (about 150 pages
   <tr><td>No transactions (BEGIN/COMMIT/ROLLBACK)</td><td>Write-ahead log (WAL) and undo/redo recovery, such as the ARIES algorithm</td></tr>
   <tr><td>A crash in the middle of a write can corrupt files</td><td>WAL plus checkpoints; <code>fsync</code></td></tr>
   <tr><td>One program per database, one request at a time</td><td>Concurrency control: locking (2PL) or MVCC</td></tr>
-  <tr><td>No JOIN or GROUP BY</td><td>Join algorithms (nested loop, hash join, sort-merge join) and hash aggregation</td></tr>
+  <tr><td>No GROUP BY; JOINs never use an index</td><td>Hash aggregation; index nested-loop join; pushing WHERE conditions below the join</td></tr>
   <tr><td>Indexes only on INT columns</td><td>Variable-length keys in B+ tree pages (for TEXT)</td></tr>
   <tr><td>Rule-based planner</td><td>Cost-based optimizer using table statistics (histograms)</td></tr>
   <tr><td>Space freed by DELETE is reused slowly</td><td>Free-space map, VACUUM</td></tr>
@@ -562,6 +595,7 @@ next to each other in the index are spread over many heap pages (about 150 pages
   <tr><td><code>src/index/btree.cpp</code></td><td>The whole B+ tree: insert/split, erase/borrow/merge, range scan, verify</td></tr>
   <tr><td><code>src/sql/lexer.cpp, parser.cpp, ast.h</code></td><td>Tokens, recursive descent, AST</td></tr>
   <tr><td><code>src/engine/database.cpp</code></td><td>The executor: every statement</td></tr>
+  <tr><td><code>src/engine/join.cpp</code>, <code>execJoinSelect</code></td><td>JOIN execution: hash join, nested-loop join, NULL padding for outer joins</td></tr>
   <tr><td><code>src/engine/planner.cpp</code>, <code>expression.cpp</code></td><td>Index selection rules; WHERE evaluation and three-valued logic</td></tr>
   <tr><td><code>src/engine/workspace.cpp</code>, <code>src/common/paths.cpp</code></td><td>Multiple databases, safe DROP, the remembered selection; finding the default data folder</td></tr>
   <tr><td><code>src/server/*.cpp</code>, <code>web/*</code></td><td>HTTP server, JSON API, security, and the dashboard</td></tr>
@@ -732,7 +766,11 @@ Part C tells you in which order to study them.</p>
   <tr><td>EXPLAIN</td><td>A command that shows the plan instead of running the query</td><td><code>EXPLAIN SELECT …</code></td></tr>
   <tr><td>Executor</td><td>The part that actually carries out the plan and produces the result</td><td><code>database.cpp</code></td></tr>
   <tr><td>Selection (σ) / projection (π)</td><td>Relational algebra: selection keeps some rows (WHERE); projection keeps some columns (the SELECT list)</td><td>Done after fetching rows</td></tr>
-  <tr><td>Join</td><td>Combining rows from two tables that match on a condition</td><td>Not implemented (future work)</td></tr>
+  <tr><td>Join</td><td>Combining rows from two tables that match on a condition</td><td>INNER/LEFT/RIGHT/FULL/CROSS, <code>join.cpp</code></td></tr>
+  <tr><td>Outer join</td><td>A join that also keeps rows without a match, filling the missing side with NULL (LEFT, RIGHT, FULL)</td><td><code>LEFT JOIN</code> etc.</td></tr>
+  <tr><td>Hash join</td><td>Join algorithm: put one table in a hash table by its key, then look up each row of the other table; O(N + M)</td><td>Used for <code>ON a.x = b.y</code></td></tr>
+  <tr><td>Nested-loop join</td><td>Join algorithm that compares every row of one table with every row of the other; O(N × M)</td><td>Used for other ON conditions and CROSS JOIN</td></tr>
+  <tr><td>Alias</td><td>A short temporary name for a table (<code>students s</code>) or a result column (<code>AS manager_name</code>)</td><td>Needed for self joins</td></tr>
   <tr><td>GROUP BY</td><td>Computing aggregates separately for each group of rows</td><td>Not implemented (future work)</td></tr>
 </table>
 
@@ -967,7 +1005,7 @@ so study each topic by connecting the theory to your own code.</p>
   <tr><td>Query plans, EXPLAIN, rule-based vs. cost-based optimization</td><td><span class="pri must">MUST</span></td><td><code>planner.cpp</code>; the scoring table in A8</td></tr>
   <tr><td>Selectivity and cost estimation (page I/O)</td><td><span class="pri should">SHOULD</span></td><td>Why equality on a unique index is the best case</td></tr>
   <tr><td>External merge sort (ORDER BY on large data)</td><td><span class="pri should">SHOULD</span></td><td>MiniDB sorts in memory; know the external algorithm</td></tr>
-  <tr><td>Join algorithms: nested loop, block nested loop, hash, sort-merge</td><td><span class="pri should">SHOULD</span></td><td>Future work; very common viva question</td></tr>
+  <tr><td>Join types and algorithms: nested loop, hash, sort-merge</td><td><span class="pri must">MUST</span></td><td>Implemented: <code>join.cpp</code> (hash + nested loop). Know why a hash join is O(N + M)</td></tr>
   <tr><td>Relational algebra (σ, π, ⋈, ∪, −)</td><td><span class="pri should">SHOULD</span></td><td>WHERE = selection σ, the column list = projection π</td></tr>
 </table>
 
@@ -1086,7 +1124,7 @@ so study each topic by connecting the theory to your own code.</p>
   <div><dt>18. What is the difference between DDL and DML?</dt>
   <dd>DDL defines structure (CREATE, DROP). DML works on data (INSERT, SELECT, UPDATE, DELETE).</dd></div>
   <div><dt>19. What are the main limitations, and what would you add next?</dt>
-  <dd>Transactions with a WAL, JOIN and GROUP BY, TEXT indexes, a cost-based optimizer, and concurrency control (Section A12).</dd></div>
+  <dd>Transactions with a WAL, GROUP BY, TEXT indexes, using indexes inside joins, a cost-based optimizer, and concurrency control (Section A12).</dd></div>
   <div><dt>20. What C++ features helped most?</dt>
   <dd>RAII (files and locks close automatically), <code>unique_ptr</code> for ownership, <code>std::variant</code> for values and statements, STL
       containers and algorithms, and exceptions for clean error reporting.</dd></div>
@@ -1097,6 +1135,10 @@ so study each topic by connecting the theory to your own code.</p>
   <div><dt>22. What happens if DROP DATABASE fails halfway?</dt>
   <dd>It can't fail halfway any more. The folder is first <b>renamed</b> away, which is all-or-nothing on Windows; if any program is using it, the rename
       fails and nothing is deleted. Only after a successful rename are the files deleted. This fixed a real bug where a failed delete left an empty, unusable folder.</dd></div>
+  <div><dt>23. How do JOINs work in MiniDB? What is the difference between LEFT JOIN and INNER JOIN?</dt>
+  <dd>Tables are joined left to right into a combined row (left columns, then right columns), so the normal evaluator handles ON, WHERE and ORDER BY.
+      For <code>ON a.x = b.y</code> a hash join is used (O(N + M)); other conditions use a nested loop (O(N × M)). INNER keeps only matching pairs;
+      LEFT also keeps every left row that matched nothing, with NULLs for the right table's columns.</dd></div>
 </dl>
 
 <h2><span class="num">D12.</span> Books and resources</h2>
