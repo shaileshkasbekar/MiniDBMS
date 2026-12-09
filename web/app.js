@@ -17,6 +17,23 @@
     /* storage unavailable */
   }
   const HISTORY_MAX = 50;
+  // Each browser tab is its own server session (own transaction and current
+  // database). The id survives reloads of the tab, not new tabs.
+  const SESSION_ID = (() => {
+    const key = "minidb.session";
+    try {
+      let id = sessionStorage.getItem(key);
+      if (!id) {
+        const bytes = new Uint8Array(12);
+        crypto.getRandomValues(bytes);
+        id = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+        sessionStorage.setItem(key, id);
+      }
+      return id;
+    } catch {
+      return "";
+    }
+  })();
 
   const $ = (id) => document.getElementById(id);
   const editor = $("sql");
@@ -29,6 +46,9 @@
     selectedTable: null,
     database: null,
     running: false,
+    inTransaction: false,
+    view: "grid",
+    lastSelect: null,
   };
 
   // ------------------------------------------------------------ utilities
@@ -41,6 +61,7 @@
       if (key === "className") node.className = value;
       else if (key === "text") node.textContent = value;
       else if (key === "dataset") Object.assign(node.dataset, value);
+      else if (key === "style") Object.assign(node.style, value);  // CSSOM: allowed by the CSP
       else if (key === "attrs") for (const [a, v] of Object.entries(value)) node.setAttribute(a, v);
       else if (key.startsWith("on")) node.addEventListener(key.slice(2).toLowerCase(), value);
       else node[key] = value;
@@ -115,7 +136,11 @@
     try {
       response = await fetch(url, {
         method: options.method || "GET",
-        headers: { "X-MiniDB-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) },
+        headers: {
+          "X-MiniDB-Token": TOKEN,
+          ...(SESSION_ID ? { "X-MiniDB-Session": SESSION_ID } : {}),
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
         body: body ? JSON.stringify(body) : undefined,
         cache: "no-store",
       });
@@ -155,6 +180,7 @@
     setConnection("ok", "Connected to C++ engine");
     // The server reports which database it actually used: mirror it.
     if (typeof data.database === "string") setActiveDatabase(data.database);
+    if (typeof data.inTransaction === "boolean") setTransaction(data.inTransaction);
     return data;
   }
 
@@ -180,11 +206,16 @@
   const KEYWORDS = new Set(
     ("select from where insert into values update set delete create drop table index on primary key not null " +
       "and or is between order by asc desc limit unique show tables indexes describe explain if exists " +
-      "database databases use join inner left right full outer cross as natural")
+      "database databases use join inner left right full outer cross as natural " +
+      "begin commit rollback transaction checkpoint group having distinct union all intersect except with recursive " +
+      "over partition case when then else end in like exists view views alter add column rename to analyze stats " +
+      "prepare execute deallocate default references foreign cascade restrict offset nulls first last true false")
       .split(" ")
   );
   const TYPES = new Set("int integer bigint smallint double float real decimal numeric text varchar char string".split(" "));
-  const FUNCS = new Set("count sum avg min max".split(" "));
+  const FUNCS = new Set(
+    "count sum avg min max row_number rank dense_rank lead lag coalesce nullif ifnull upper lower length abs round substr".split(" ")
+  );
   const TOKEN_RE =
     /(--[^\n]*)|('(?:[^']|'')*'?)|(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z_][A-Za-z0-9_]*)|(<=|>=|!=|<>|[=<>+\-*/])|([(),;.])|(\s+)|([^])/g;
 
@@ -260,9 +291,19 @@
     return selected.trim() ? selected : value;
   }
 
+  /** Where the text sent to the server starts in the editor (for error carets). */
+  function sqlOffset() {
+    const { selectionStart: s, selectionEnd: t, value } = editor;
+    const raw = value.slice(s, t).trim() ? value.slice(s, t) : value;
+    const base = value.slice(s, t).trim() ? s : 0;
+    return base + (raw.length - raw.trimStart().length);
+  }
+
   async function runQuery(sqlOverride) {
     if (state.running) return;
-    const sql = (typeof sqlOverride === "string" ? sqlOverride : sqlToRun()).trim();
+    const fromEditor = typeof sqlOverride !== "string";
+    const sql = (fromEditor ? sqlToRun() : sqlOverride).trim();
+    state.errorSource = fromEditor ? { text: editor.value, offset: sqlOffset(), sql } : { text: sql, offset: 0, sql };
     if (!sql) {
       showError({ title: "Nothing to run", message: "Type a SQL statement in the editor first." });
       return;
@@ -288,6 +329,8 @@
     }
     data.roundTripMs = performance.now() - started;
     renderResponse(data);
+    if (data.ok && data.results.some((r) => r.kind === "SELECT" && r.hasResultSet) && data.statementCount === 1)
+      state.lastSelect = sql;
 
     const lastSet = [...data.results].reverse().find((r) => r.hasResultSet);
     addHistory({
@@ -358,6 +401,7 @@
       showError({
         title: where,
         message: data.error,
+        snippet: errorSnippet(data.error),
         note:
           data.errorIndex > 0 && data.errorKind !== "syntax"
             ? `The ${plural(data.errorIndex, "statement")} before it ran successfully; later statements were skipped.`
@@ -405,8 +449,51 @@
     $("mExamined").textContent = r.accessPath ? r.rowsExamined.toLocaleString() : "—";
     $("mPlan").textContent = r.accessPath || "—";
     $("mPlan").title = r.accessPath || "";
-    $("resultBody").replaceChildren(r.hasResultSet ? renderGrid(r) : renderMessage(r));
+    $("viewSwitch").hidden = !r.plan;
+    const view = r.plan ? state.view : "grid";
+    document.querySelectorAll("#viewSwitch .view-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    if (view === "plan") $("resultBody").replaceChildren(renderPlan(r));
+    else $("resultBody").replaceChildren(r.hasResultSet ? renderGrid(r) : renderMessage(r));
   }
+
+  // ------------------------------------------------------------ query plans
+
+  function renderPlan(r) {
+    const maxCost = (function walk(n) {
+      return Math.max(n.estCost || 0, ...(n.children || []).map(walk));
+    })(r.plan);
+    function node(n) {
+      const facts = [];
+      if (n.estRows !== undefined) facts.push(el("span", { className: "badge", text: `est. ${fmtNum(n.estRows)} rows` }));
+      if (n.estCost !== undefined) facts.push(el("span", { className: "badge", text: `cost ${fmtNum(n.estCost)}` }));
+      if (n.rows !== undefined) facts.push(el("span", { className: "badge green", text: `${n.rows.toLocaleString()} rows` }));
+      if (n.ms !== undefined) facts.push(el("span", { className: "badge green", text: formatMs(n.ms) }));
+      const share = maxCost > 0 && n.estCost !== undefined ? Math.max(2, (100 * n.estCost) / maxCost) : 0;
+      return el("li", {}, [
+        el("div", { className: "plan-node" + (/scan/i.test(n.op) && !/index/i.test(n.op) ? " scan" : "") }, [
+          el("div", { className: "plan-op", text: n.op }),
+          n.detail ? el("div", { className: "plan-detail", text: n.detail }) : null,
+          facts.length ? el("div", { className: "plan-facts" }, facts) : null,
+          share ? el("div", { className: "plan-bar" }, el("span", { style: { width: `${share}%` } })) : null,
+        ]),
+        n.children && n.children.length ? el("ul", {}, n.children.map(node)) : null,
+      ]);
+    }
+    return el("div", { className: "plan" }, [
+      el("div", { className: "plan-help", text: "Read from the bottom up: leaves produce rows, each parent consumes its children's rows. Estimates come from the cost-based optimizer (run ANALYZE for better ones); EXPLAIN ANALYZE adds real row counts and times." }),
+      el("ul", { className: "plan-tree" }, node(r.plan)),
+      r.accessPath ? el("div", { className: "plan-path", text: r.accessPath }) : null,
+    ]);
+  }
+
+  const fmtNum = (v) => (v >= 100 ? Math.round(v).toLocaleString() : String(Math.round(v * 100) / 100));
+
+  document.querySelectorAll("#viewSwitch .view-btn").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.view = b.dataset.view;
+      selectResult(state.activeResult);
+    })
+  );
 
   function renderGrid(r) {
     const frag = document.createDocumentFragment();
@@ -451,9 +538,54 @@
     ]);
   }
 
-  function showError({ title, message, note }) {
+  /**
+   * For "... at position N ..." errors: the line of the editor with a caret
+   * under the failing character. N counts UTF-8 bytes of the text that was sent.
+   */
+  function errorSnippet(message) {
+    const m = /position (\d+)/.exec(message || "");
+    const src = state.errorSource;
+    if (!m || !src) return null;
+    const bytes = new TextEncoder().encode(src.sql);
+    const n = Math.min(Number(m[1]), bytes.length);
+    const index = src.offset + new TextDecoder().decode(bytes.slice(0, n)).length;
+    const before = src.text.slice(0, index);
+    const line = before.split("\n").length;
+    const lineStart = before.lastIndexOf("\n") + 1;
+    let lineEnd = src.text.indexOf("\n", index);
+    if (lineEnd < 0) lineEnd = src.text.length;
+    const column = index - lineStart + 1;
+    const text = src.text.slice(lineStart, lineEnd);
+    const caret = " ".repeat(Math.max(0, column - 1)) + "^";
+    return { line, column, text, caret, index, inEditor: src.text === editor.value };
+  }
+
+  function showError({ title, message, note, snippet }) {
     const box = $("errorBox");
     box.replaceChildren(el("div", { className: "err-title", text: title }), el("div", { className: "err-msg", text: message }));
+    if (snippet) {
+      box.append(
+        el("div", { className: "err-where" }, [
+          el("span", { text: `Line ${snippet.line}, column ${snippet.column}` }),
+          snippet.inEditor
+            ? el("button", {
+                className: "link-btn",
+                text: "Show in editor",
+                onClick: () => {
+                  editor.focus();
+                  editor.setSelectionRange(snippet.index, Math.min(snippet.index + 1, editor.value.length));
+                },
+              })
+            : null,
+        ]),
+        el("pre", { className: "err-snippet" }, [
+          el("span", { className: "err-gutter", text: String(snippet.line).padStart(3) + " | " }),
+          snippet.text + "\n",
+          el("span", { className: "err-gutter", text: "    | " }),
+          el("span", { className: "err-caret", text: snippet.caret }),
+        ])
+      );
+    }
     if (note) box.append(el("div", { className: "err-note", text: note }));
     box.hidden = false;
     if (!state.results.length) $("resultBody").replaceChildren();
@@ -683,6 +815,494 @@
     if (e.target.value) setEditor(e.target.value);
     e.target.value = "";
   });
+
+
+  // ------------------------------------------------------------ transactions
+
+  function setTransaction(open) {
+    state.inTransaction = open;
+    $("txnState").hidden = !open;
+    $("beginBtn").disabled = open;
+    $("commitBtn").disabled = !open;
+    $("rollbackBtn").disabled = !open;
+  }
+
+  $("beginBtn").addEventListener("click", () => runQuery("BEGIN;"));
+  $("commitBtn").addEventListener("click", () => runQuery("COMMIT;"));
+  $("rollbackBtn").addEventListener("click", () => runQuery("ROLLBACK;"));
+
+  // ------------------------------------------------------------ studio tools
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs = {}, children = []) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    for (const c of [].concat(children)) if (c) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return node;
+  }
+
+  const modal = { tool: null, timer: null };
+  const TOOLS = {
+    er: { title: "ER diagram", render: renderEr },
+    profile: { title: "Query profiler", render: renderProfiler },
+    advisor: { title: "Index advisor", render: renderAdvisor },
+    io: { title: "Import / Export", render: renderImportExport },
+    backup: { title: "Backup & restore", render: renderBackups },
+    monitor: { title: "Sessions & locks", render: renderMonitor, autoRefreshMs: 2000 },
+  };
+
+  function openTool(name) {
+    const tool = TOOLS[name];
+    modal.tool = name;
+    $("modalTitle").textContent = `${tool.title} · ${state.database || "main"}`;
+    $("modal").hidden = false;
+    $("modalBody").replaceChildren(el("div", { className: "muted", text: "Loading…" }));
+    clearInterval(modal.timer);
+    if (tool.autoRefreshMs) modal.timer = setInterval(refreshTool, tool.autoRefreshMs);
+    refreshTool();
+  }
+
+  async function refreshTool() {
+    if (!modal.tool) return;
+    const name = modal.tool;
+    try {
+      const content = await TOOLS[name].render();
+      if (modal.tool === name) $("modalBody").replaceChildren(content);
+    } catch (err) {
+      if (modal.tool === name) $("modalBody").replaceChildren(el("div", { className: "tool-error", text: err.message }));
+    }
+  }
+
+  function closeTool() {
+    modal.tool = null;
+    clearInterval(modal.timer);
+    $("modal").hidden = true;
+  }
+
+  document.querySelectorAll(".tool-btn").forEach((b) => b.addEventListener("click", () => openTool(b.dataset.tool)));
+  $("modalClose").addEventListener("click", closeTool);
+  $("modalRefresh").addEventListener("click", refreshTool);
+  $("modal").addEventListener("click", (e) => {
+    if (e.target === $("modal")) closeTool();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modal.tool) closeTool();
+  });
+
+  function toolNote(text, kind = "") {
+    return el("div", { className: `tool-note ${kind}`, text });
+  }
+
+  function simpleTable(headers, rows, numericCols = []) {
+    return el("table", { className: "grid tool-grid" }, [
+      el("thead", {}, el("tr", {}, headers.map((h, i) => el("th", { className: numericCols.includes(i) ? "num" : undefined, text: h })))),
+      el(
+        "tbody",
+        {},
+        rows.map((r) =>
+          el(
+            "tr",
+            {},
+            r.map((v, i) => (v instanceof Node ? el("td", {}, v) : el("td", { className: numericCols.includes(i) ? "num" : undefined, text: v === null || v === undefined ? "" : String(v) })))
+          )
+        )
+      ),
+    ]);
+  }
+
+  // ---- ER diagram (schema designer view)
+
+  const erPositions = {};  // "db.table" -> {x, y}, kept while the page is open
+
+  async function renderEr() {
+    const data = await api("/api/er");
+    if (!data.tables.length) return toolNote("This database has no tables yet. Create some with CREATE TABLE and they will appear here.");
+    const W = 220, ROW = 20, HEAD = 30;
+    const boxes = {};
+    const cols = Math.max(1, Math.ceil(Math.sqrt(data.tables.length)));
+    // Default layout: referenced (parent) tables first, in a grid.
+    const parents = new Set(data.tables.flatMap((t) => t.foreignKeys.map((f) => f.refTable)));
+    const ordered = [...data.tables].sort((a, b) => (parents.has(b.name) ? 1 : 0) - (parents.has(a.name) ? 1 : 0));
+    let maxH = 0;
+    ordered.forEach((t, i) => {
+      const h = HEAD + ROW * t.columns.length + 8;
+      maxH = Math.max(maxH, h);
+      const key = `${data.database}.${t.name}`;
+      if (!erPositions[key]) erPositions[key] = { x: 70 + (i % cols) * (W + 110), y: 20 };
+      boxes[t.name] = { t, h, pos: erPositions[key], row: i / cols | 0 };
+    });
+    // Rows of the grid are as tall as their tallest table.
+    const rowHeights = {};
+    for (const b of Object.values(boxes)) rowHeights[b.row] = Math.max(rowHeights[b.row] || 0, b.h);
+    for (const b of Object.values(boxes)) {
+      if (b.pos.placed) continue;
+      let y = 20;
+      for (let r = 0; r < b.row; r++) y += rowHeights[r] + 60;
+      b.pos.y = y;
+      b.pos.placed = true;
+    }
+    const root = svg("svg", { class: "er", role: "img", "aria-label": "Entity relationship diagram" });
+    root.append(
+      svg("defs", {}, [
+        svg("marker", { id: "er-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" }, svg("path", { d: "M0,0 L10,5 L0,10 z", class: "er-arrowhead" })),
+      ])
+    );
+    const linkLayer = svg("g");
+    const boxLayer = svg("g");
+    root.append(linkLayer, boxLayer);
+
+    function colY(b, colName) {
+      const i = Math.max(0, b.t.columns.findIndex((c) => c.name === colName));
+      return b.pos.y + HEAD + ROW * i + ROW / 2 + 2;
+    }
+    function drawLinks() {
+      linkLayer.replaceChildren();
+      for (const b of Object.values(boxes)) {
+        for (const f of b.t.foreignKeys) {
+          const p = boxes[f.refTable];
+          if (!p) continue;
+          const y1 = colY(b, f.column), y2 = colY(p, f.refColumn);
+          let x1, x2, c1, c2;
+          if (p === b) {
+            x1 = b.pos.x + W; x2 = b.pos.x + W; c1 = x1 + 50; c2 = x2 + 50;
+          } else if (p.pos.x + W < b.pos.x) {
+            x1 = b.pos.x; x2 = p.pos.x + W; c1 = x1 - 40; c2 = x2 + 40;
+          } else if (b.pos.x + W < p.pos.x) {
+            x1 = b.pos.x + W; x2 = p.pos.x; c1 = x1 + 40; c2 = x2 - 40;
+          } else {
+            x1 = b.pos.x; x2 = p.pos.x; c1 = x1 - 50; c2 = x2 - 50;
+          }
+          const path = svg("path", { d: `M${x1},${y1} C${c1},${y1} ${c2},${y2} ${x2},${y2}`, class: "er-link", "marker-end": "url(#er-arrow)" });
+          path.append(svg("title", {}, `${b.t.name}.${f.column} → ${f.refTable}.${f.refColumn} (ON DELETE ${f.onDelete})`));
+          linkLayer.append(path);
+        }
+      }
+    }
+    function sizeSvg() {
+      let w = 0, h = 0;
+      for (const b of Object.values(boxes)) {
+        w = Math.max(w, b.pos.x + W + 80);
+        h = Math.max(h, b.pos.y + b.h + 30);
+      }
+      root.setAttribute("width", w);
+      root.setAttribute("height", h);
+      root.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    }
+    for (const b of Object.values(boxes)) {
+      const g = svg("g", { class: "er-table", transform: `translate(${b.pos.x},${b.pos.y})` });
+      g.append(
+        svg("rect", { class: "er-box", width: W, height: b.h, rx: 8 }),
+        svg("rect", { class: "er-head", width: W, height: HEAD, rx: 8 }),
+        svg("rect", { class: "er-head", y: HEAD - 8, width: W, height: 8 }),
+        svg("text", { class: "er-title", x: 12, y: 20 }, b.t.name),
+        svg("text", { class: "er-rows", x: W - 10, y: 20, "text-anchor": "end" }, `${b.t.rows.toLocaleString()} rows`)
+      );
+      const indexed = new Set(b.t.indexes.map((i) => i.columns[0]));
+      b.t.columns.forEach((c, i) => {
+        const y = HEAD + ROW * i + 16;
+        const tag = c.pk ? "PK" : c.fk ? "FK" : c.unique ? "UQ" : indexed.has(c.name) ? "IX" : "";
+        g.append(
+          svg("text", { class: "er-key " + tag.toLowerCase(), x: 10, y }, tag),
+          svg("text", { class: "er-col" + (c.notNull ? " nn" : ""), x: 36, y }, c.name),
+          svg("text", { class: "er-type", x: W - 10, y, "text-anchor": "end" }, c.type + (c.notNull && !c.pk ? " NOT NULL" : ""))
+        );
+      });
+      g.append(svg("title", {}, `${b.t.name}: ${b.t.columns.length} columns; indexes: ${b.t.indexes.map((i) => `${i.name} (${i.columns.join(", ")})`).join(", ") || "none"}. Drag to move.`));
+      // Drag to rearrange.
+      g.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        g.setPointerCapture(e.pointerId);
+        const start = { x: e.clientX, y: e.clientY, px: b.pos.x, py: b.pos.y };
+        const move = (ev) => {
+          b.pos.x = Math.max(0, start.px + ev.clientX - start.x);
+          b.pos.y = Math.max(0, start.py + ev.clientY - start.y);
+          g.setAttribute("transform", `translate(${b.pos.x},${b.pos.y})`);
+          drawLinks();
+        };
+        const up = () => {
+          g.removeEventListener("pointermove", move);
+          g.removeEventListener("pointerup", up);
+          sizeSvg();
+        };
+        g.addEventListener("pointermove", move);
+        g.addEventListener("pointerup", up);
+      });
+      boxLayer.append(g);
+    }
+    drawLinks();
+    sizeSvg();
+    const fkCount = data.tables.reduce((n, t) => n + t.foreignKeys.length, 0);
+    const legend = el("div", { className: "er-legend" }, [
+      el("span", { text: `${plural(data.tables.length, "table")} · ${plural(fkCount, "relationship")}` }),
+      el("span", { className: "er-key-sample pk", text: "PK" }), " primary key ",
+      el("span", { className: "er-key-sample fk", text: "FK" }), " foreign key ",
+      el("span", { className: "er-key-sample uq", text: "UQ" }), " unique ",
+      el("span", { className: "er-key-sample ix", text: "IX" }), " indexed · drag tables to rearrange",
+    ]);
+    const views = data.views.length
+      ? el("div", { className: "er-views" }, [el("div", { className: "schema-sub", text: "Views" }), ...data.views.map((v) => el("div", { className: "er-view" }, [el("b", { text: v.name }), el("code", { text: v.sql })]))])
+      : null;
+    return el("div", {}, [legend, el("div", { className: "er-wrap" }, root), views]);
+  }
+
+  // ---- Profiler
+
+  async function renderProfiler() {
+    const data = await api("/api/profile");
+    if (!data.queries.length) return toolNote("No statements profiled yet in this database. Run some queries, then refresh.");
+    const okQ = data.queries.filter((q) => q.ok);
+    const total = okQ.reduce((n, q) => n + q.ms, 0);
+    const slowest = Math.max(...data.queries.map((q) => q.ms), 0.001);
+    const scans = okQ.filter((q) => /FULL TABLE SCAN/.test(q.accessPath)).length;
+    const summary = el("div", { className: "stats-grid tool-stats" }, [
+      ["Statements", data.queries.length.toLocaleString()],
+      ["Total time", formatMs(total)],
+      ["Average", formatMs(okQ.length ? total / okQ.length : 0)],
+      ["Slowest", formatMs(slowest)],
+      ["Full scans", scans.toLocaleString()],
+      ["Errors", (data.queries.length - okQ.length).toLocaleString()],
+    ].map(([l, v]) => el("div", { className: "stat" }, [el("div", { className: "stat-value", text: v }), el("div", { className: "stat-label", text: l })])));
+    const rows = data.queries.map((q) => {
+      const bar = el("div", { className: "time-bar" + (q.ok ? "" : " fail") }, el("span", { style: { width: `${Math.max(2, (100 * q.ms) / slowest)}%` } }));
+      const stmt = statementText(q.sql, q.statementIndex);
+      const sqlCell = el("button", { className: "sql-cell", title: "Load into the editor", text: stmt, onClick: () => { setEditor(stmt); closeTool(); } });
+      return [
+        new Date(q.at).toLocaleTimeString(),
+        q.kind,
+        el("div", { className: "time-cell" }, [el("span", { text: formatMs(q.ms) }), bar]),
+        q.ok ? q.rowsExamined.toLocaleString() : "—",
+        q.ok ? q.rowsReturned.toLocaleString() : "—",
+        q.ok ? q.accessPath || "—" : el("span", { className: "fail-text", text: q.error }),
+        sqlCell,
+      ];
+    });
+    return el("div", {}, [summary, el("div", { className: "tool-scroll" }, simpleTable(["Time", "Kind", "Duration", "Examined", "Returned", "Access path / error", "SQL"], rows, [3, 4]))]);
+  }
+
+  /** The n-th statement of a script (split on semicolons outside strings and comments). */
+  function statementText(sql, n) {
+    const parts = [];
+    let cur = "", inStr = false;
+    for (let i = 0; i < sql.length; i++) {
+      const c = sql[i];
+      if (!inStr && c === "-" && sql[i + 1] === "-") {
+        const end = sql.indexOf("\n", i);
+        i = end < 0 ? sql.length : end;
+        cur += "\n";
+        continue;
+      }
+      if (c === "'") inStr = !inStr;
+      if (c === ";" && !inStr) {
+        if (cur.trim()) parts.push(cur.trim());
+        cur = "";
+      } else cur += c;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return parts[n] || sql;
+  }
+
+  // ---- Index advisor
+
+  async function renderAdvisor() {
+    const data = await api("/api/recommendations");
+    const intro = toolNote("Suggestions come from the profiled statements of this database: columns that WHERE / JOIN conditions compare on tables that were read with a full scan and have at least 50 rows.");
+    if (!data.recommendations.length)
+      return el("div", {}, [intro, toolNote("No index suggestions right now. Run some filtering or join queries on bigger tables, then refresh.", "ok")]);
+    const cards = data.recommendations.map((r) =>
+      el("div", { className: "rec" }, [
+        el("div", { className: "rec-main" }, [
+          el("div", { className: "rec-title" }, [el("b", { text: `${r.table}.${r.column}` }), el("span", { className: "badge", text: r.reason })]),
+          el("div", { className: "rec-meta", text: `${plural(r.queries, "statement")} scanned ${r.rowsExamined.toLocaleString()} rows of a ${r.tableRows.toLocaleString()}-row table` }),
+          el("code", { className: "rec-sql", text: r.sql }),
+        ]),
+        el("button", {
+          className: "btn small primary",
+          text: "Create index",
+          onClick: async (e) => {
+            e.target.disabled = true;
+            await runQuery(r.sql);
+            refreshTool();
+          },
+        }),
+      ])
+    );
+    return el("div", {}, [intro, ...cards]);
+  }
+
+  // ---- Import / Export
+
+  function download(filename, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = el("a", { href: url, download: filename });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function renderImportExport() {
+    const tables = (await api("/api/tables")).tables.map((t) => t.name);
+    const tableSelect = (id) => el("select", { id }, tables.map((t) => el("option", { value: t, text: t })));
+    const formatSelect = (id) => el("select", { id }, [el("option", { value: "csv", text: "CSV" }), el("option", { value: "json", text: "JSON" })]);
+    const status = el("div", { className: "tool-status" });
+    const say = (text, kind) => status.replaceChildren(toolNote(text, kind));
+
+    async function doExport(body) {
+      try {
+        const r = await api("/api/export", { method: "POST", body });
+        if (!r.ok) return say(r.error, "fail");
+        download(r.filename, r.content, r.filename.endsWith(".csv") ? "text/csv" : "application/json");
+        say(`Exported ${plural(r.rows, "row")} to ${r.filename}.`, "ok");
+      } catch (err) {
+        say(err.message, "fail");
+      }
+    }
+
+    const exportBox = el("div", { className: "tool-box" }, [
+      el("h3", { text: "Export" }),
+      el("div", { className: "form-row" }, [el("label", { text: "Table" }), tables.length ? tableSelect("exTable") : el("span", { className: "muted", text: "no tables" }), formatSelect("exFormat")]),
+      el("div", { className: "form-row" }, [
+        el("button", { className: "btn small primary", text: "Download table", disabled: !tables.length, onClick: () => doExport({ table: $("exTable").value, format: $("exFormat").value }) }),
+        el("button", {
+          className: "btn small",
+          text: "Download last query result",
+          disabled: !state.lastSelect,
+          title: state.lastSelect ? state.lastSelect : "Run a SELECT first",
+          onClick: () => doExport({ sql: state.lastSelect, format: $("exFormat").value }),
+        }),
+      ]),
+    ]);
+
+    const file = el("input", { type: "file", accept: ".csv,.json,text/csv,application/json", id: "imFile" });
+    const importBox = el("div", { className: "tool-box" }, [
+      el("h3", { text: "Import" }),
+      el("div", { className: "tool-help", text: "CSV: the first line names the columns (any order, missing columns get NULL / their DEFAULT). JSON: an array of objects like [{\"id\": 1, \"name\": \"Asha\"}]. All rows are inserted in one transaction: if any row fails (duplicate key, wrong type…) nothing is imported." }),
+      el("div", { className: "form-row" }, [el("label", { text: "Into table" }), tables.length ? tableSelect("imTable") : el("span", { className: "muted", text: "create the table first" })]),
+      el("div", { className: "form-row" }, [file]),
+      el("div", { className: "form-row" }, [
+        el("button", {
+          className: "btn small primary",
+          text: "Import file",
+          disabled: !tables.length,
+          onClick: async (e) => {
+            const f = file.files[0];
+            if (!f) return say("Choose a .csv or .json file first.", "fail");
+            if (f.size > 15 * 1024 * 1024) return say("The file is larger than 15 MB.", "fail");
+            const format = /\.json$/i.test(f.name) || f.type === "application/json" ? "json" : "csv";
+            e.target.disabled = true;
+            say(`Importing ${f.name}…`);
+            try {
+              const r = await api("/api/import", { method: "POST", body: { table: $("imTable").value, format, data: await f.text() } });
+              if (r.ok) {
+                say(r.message, "ok");
+                refreshTables();
+                refreshStats();
+              } else say(r.error, "fail");
+            } catch (err) {
+              say(err.message, "fail");
+            } finally {
+              e.target.disabled = false;
+            }
+          },
+        }),
+      ]),
+    ]);
+    return el("div", {}, [el("div", { className: "tool-cols" }, [exportBox, importBox]), status]);
+  }
+
+  // ---- Backup & restore
+
+  async function renderBackups() {
+    const data = await api("/api/backups");
+    const status = el("div", { className: "tool-status" });
+    const say = (text, kind) => status.replaceChildren(toolNote(text, kind));
+    const backupBtn = el("button", {
+      className: "btn small primary",
+      text: `Back up '${state.database}' now`,
+      onClick: async () => {
+        backupBtn.disabled = true;
+        try {
+          const r = await api("/api/backup", { method: "POST", body: {} });
+          if (!r.ok) return say(r.error, "fail");
+          await refreshTool();
+        } catch (err) {
+          say(err.message, "fail");
+        } finally {
+          backupBtn.disabled = false;
+        }
+      },
+    });
+    const rows = data.backups.map((b) => {
+      const name = el("input", { type: "text", value: `${b.database}_restored`.replace(/^main_/, "main_"), className: "restore-name", attrs: { "aria-label": "New database name" } });
+      const btn = el("button", {
+        className: "btn small",
+        text: "Restore as",
+        onClick: async () => {
+          btn.disabled = true;
+          try {
+            const r = await api("/api/restore", { method: "POST", body: { backup: b.name, target: name.value.trim() } });
+            if (!r.ok) return say(r.error, "fail");
+            say(r.message, "ok");
+            refreshDatabases();
+          } catch (err) {
+            say(err.message, "fail");
+          } finally {
+            btn.disabled = false;
+          }
+        },
+      });
+      return [b.name, b.database, b.createdAt, formatBytes(b.bytes), el("div", { className: "form-row tight" }, [btn, name])];
+    });
+    return el("div", {}, [
+      toolNote("A backup waits for any open write transaction to finish, checkpoints the database and copies its files to the .backups folder of the data directory. A restore always creates a new database, so nothing is overwritten."),
+      el("div", { className: "form-row" }, [backupBtn]),
+      status,
+      data.backups.length ? simpleTable(["Backup", "Database", "Created", "Size", "Restore"], rows) : toolNote("No backups yet."),
+    ]);
+  }
+
+  // ---- Monitoring
+
+  async function renderMonitor() {
+    const [m, s] = await Promise.all([api("/api/sessions"), api("/api/stats")]);
+    const owners = {};
+    for (const x of m.sessions) owners[x.id] = x.name.replace(/^tab-/, "tab ").slice(0, 16);
+    const sessions = m.sessions.map((x) => [
+      x.id + (x.id === m.you ? " (you)" : ""),
+      x.name.startsWith("tab-") ? "browser tab" : x.name,
+      x.database,
+      x.inTransaction ? el("span", { className: "badge warn", text: "in transaction" }) : el("span", { className: "badge", text: "idle" }),
+      x.statements.toLocaleString(),
+      formatDuration(x.idleSec),
+    ]);
+    const locks = m.locks.map((l) => [
+      l.resource,
+      l.mode === "X" ? el("span", { className: "badge warn", text: "X exclusive" }) : el("span", { className: "badge teal", text: "S shared" }),
+      l.granted ? "granted" : el("span", { className: "fail-text", text: "waiting" }),
+      `session ${l.owner}`,
+    ]);
+    const st = m.lockStats;
+    const tiles = [
+      ["Sessions", m.sessions.length],
+      ["Locks held", m.locks.filter((l) => l.granted).length],
+      ["Waiting", m.locks.filter((l) => !l.granted).length],
+      ["Lock waits", st.waits],
+      ["Deadlocks", st.deadlocks],
+      ["Lock timeouts", st.timeouts],
+      ["Commits", s.commits],
+      ["Rollbacks", s.rollbacks],
+      ["WAL size", formatBytes(s.walBytes)],
+      ["Cache hit ratio", s.cacheHits + s.diskReads ? `${((100 * s.cacheHits) / (s.cacheHits + s.diskReads)).toFixed(1)}%` : "—"],
+    ].map(([l, v]) => el("div", { className: "stat" }, [el("div", { className: "stat-value", text: typeof v === "number" ? v.toLocaleString() : v }), el("div", { className: "stat-label", text: l })]));
+    return el("div", {}, [
+      el("div", { className: "stats-grid tool-stats wide" }, tiles),
+      el("h3", { className: "tool-h", text: "Sessions" }),
+      simpleTable(["Id", "Client", "Database", "State", "Statements", "Idle"], sessions),
+      el("h3", { className: "tool-h", text: `Locks in '${m.database}'` }),
+      locks.length ? simpleTable(["Resource", "Mode", "Status", "Owner"], locks) : toolNote("No locks are held right now."),
+      toolNote("Refreshes every 2 seconds. Writers take an X lock on the tables they change plus the database's single write-transaction lock; readers take S locks. Locks of an open transaction are kept until COMMIT or ROLLBACK."),
+    ]);
+  }
 
   // ----------------------------------------------------------------- wiring
 

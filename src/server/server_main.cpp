@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <mutex>
 #include <random>
 #include <string>
 
@@ -106,7 +107,7 @@ int main(int argc, char** argv) {
 
     try {
         dataDir = fs::absolute(dataDir).lexically_normal().string();
-        Workspace ws(dataDir, /*rememberSelection=*/true);  // the server resumes its last database
+        SessionManager ws(dataDir, /*rememberSelection=*/true);  // the server resumes its last database
         WebApiOptions opt;
         opt.token = randomToken();
         opt.webDir = webDir;
@@ -119,7 +120,7 @@ int main(int argc, char** argv) {
         std::cout << "MiniDB Studio is running at " << url << "\n"
                   << "  data directory : " << dataDir << "\n"
                   << "  databases found: " << joinNames(ws.databaseNames()) << "\n"
-                  << "  active database: " << ws.currentName()
+                  << "  active database: " << ws.defaultDatabase()
                   << (ws.startupNote().empty() ? std::string() : "  (" + ws.startupNote() + ")") << "\n"
                   << "  frontend files : " << webDir << "\n"
                   << "Open the URL in your browser. Press Ctrl+C to stop the server.\n"
@@ -132,10 +133,13 @@ int main(int argc, char** argv) {
             std::system(("xdg-open '" + url + "' >/dev/null 2>&1 &").c_str());
 #endif
         }
+        std::mutex logMutex;
         server.serve([&](const HttpRequest& req) {
             HttpResponse r = api.handle(req);
-            if (req.path.rfind("/api/", 0) == 0 && r.status != 200)
+            if (req.path.rfind("/api/", 0) == 0 && r.status != 200) {
+                std::lock_guard<std::mutex> g(logMutex);
                 std::cout << req.method << " " << req.path << " -> " << r.status << "\n" << std::flush;
+            }
             return r;
         });
     } catch (const std::exception& e) {

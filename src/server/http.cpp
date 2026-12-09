@@ -1,5 +1,8 @@
 #include "server/http.h"
 
+#include <atomic>
+#include <thread>
+
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
@@ -173,12 +176,30 @@ HttpServer::~HttpServer() {
 #endif
 }
 
-void HttpServer::serve(const std::function<HttpResponse(const HttpRequest&)>& handler) {
+void HttpServer::serve(const std::function<HttpResponse(const HttpRequest&)>& handler, size_t maxThreads) {
+    // One thread per connection, at most maxThreads at a time; beyond that the
+    // accepting thread serves the request itself (natural back-pressure).
+    std::atomic<size_t> active{0};
     for (;;) {
         SocketHandle client = accept(static_cast<SocketHandle>(listener_), nullptr, nullptr);
         if (client == INVALID_SOCKET) continue;
-        handleConnection(static_cast<uintptr_t>(client), handler);
-        MINIDB_CLOSE_SOCKET(client);
+        if (maxThreads <= 1 || active.load() >= maxThreads) {
+            handleConnection(static_cast<uintptr_t>(client), handler);
+            MINIDB_CLOSE_SOCKET(client);
+            continue;
+        }
+        ++active;
+        try {
+            std::thread([this, client, &handler, &active] {
+                handleConnection(static_cast<uintptr_t>(client), handler);
+                MINIDB_CLOSE_SOCKET(client);
+                --active;
+            }).detach();
+        } catch (const std::exception&) {  // could not start a thread: serve inline
+            --active;
+            handleConnection(static_cast<uintptr_t>(client), handler);
+            MINIDB_CLOSE_SOCKET(client);
+        }
     }
 }
 

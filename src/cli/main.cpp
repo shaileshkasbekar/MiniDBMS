@@ -150,11 +150,17 @@ public:
             std::cout << "MiniDB 1.0 - a small relational database engine\n"
                       << "Data directory: " << ws_.rootDir() << "   (current database: " << ws_.currentName() << ")\n"
                       << "Type .help for help, .exit to quit.\n";
+            if (ws_.current().recoveryReport().ran)
+                std::cout << "Crash recovery: " << ws_.current().recoveryReport().summary() << "\n";
         }
         std::string buffer, line;
         bool firstLine = true;
         for (;;) {
-            if (showPrompt) std::cout << (buffer.empty() ? "minidb [" + ws_.currentName() + "]> " : std::string(8 + ws_.currentName().size(), ' ') + "-> ") << std::flush;
+            if (showPrompt) {
+                // "minidb [main]>" normally, "minidb [main]*>" inside BEGIN ... COMMIT.
+                const std::string head = "minidb [" + ws_.currentName() + "]" + (ws_.current().inTransaction() ? "*" : "");
+                std::cout << (buffer.empty() ? head + "> " : std::string(head.size() - 2, ' ') + "-> ") << std::flush;
+            }
             if (!std::getline(in, line)) break;
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (firstLine && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);  // UTF-8 BOM

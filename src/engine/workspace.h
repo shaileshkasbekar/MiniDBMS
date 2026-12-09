@@ -49,6 +49,18 @@ public:
     const std::string& startupNote() const { return startupNote_; }
     std::vector<std::string> databaseNames() const;  // "main" first, then alphabetical
 
+    // Folder operations shared with SessionManager (multi-session server).
+    static std::string databasePath(const std::string& root, const std::string& name);
+    static bool databaseExists(const std::string& root, const std::string& name);
+    static std::vector<std::string> listDatabases(const std::string& root);
+    static QueryResult createDatabaseFolder(const std::string& root, const CreateDatabaseStmt& s);
+    // Throws a helpful DbError if `name` cannot be opened with USE.
+    static void checkUsable(const std::string& root, const std::string& name);
+    // Renames the folder away, then deletes it. Throws (and changes nothing)
+    // if the folder is in use.
+    static void removeDatabaseFolder(const std::string& root, const std::string& name);
+    static void cleanupDroppedFolders(const std::string& root);
+
 private:
     void saveSelection();
     QueryResult createDatabase(const CreateDatabaseStmt& s);

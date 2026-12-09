@@ -19,6 +19,23 @@ struct PagerStats {
     uint64_t cacheHits = 0;
 };
 
+class Pager;
+
+// Receives notifications from a Pager so that a transaction manager can log
+// changes (write-ahead logging) without the storage code knowing about it.
+class PageObserver {
+public:
+    virtual ~PageObserver() = default;
+    // Called by write() before the caller changes the page; `current` is the
+    // page content before the change (its before-image).
+    virtual void beforeModify(Pager& pager, PageId id, const char* current) = 0;
+    // Called by allocatePage() before the file grows from oldPageCount pages.
+    virtual void beforeAllocate(Pager& pager, PageId oldPageCount) = 0;
+    // Called before any dirty page is written to the data file. The WAL rule:
+    // the log describing the change must reach the disk first.
+    virtual void beforeDiskWrite(Pager& pager) = 0;
+};
+
 // The Pager divides a file into fixed-size 4 KB pages and keeps recently used
 // pages in an LRU buffer cache. Dirty pages are written back on eviction and
 // on flush().
@@ -38,6 +55,17 @@ public:
     PageId allocatePage();   // appends a zero-filled page
     PageId pageCount() const { return pageCount_; }
     void flush();
+
+    // --- used by the transaction manager (not by the access methods) ---
+    void setObserver(PageObserver* observer) { observer_ = observer; }
+    // Drops every cached page without writing it back (crash / rollback).
+    void discardCache();
+    // Replaces a page's content without notifying the observer (undo).
+    void restorePage(PageId id, const char* data);
+    // Shrinks the file to `pages` pages (undo of allocations).
+    void truncate(PageId pages);
+    size_t cachedPages() const { return lru_.size(); }
+    size_t capacity() const { return capacity_; }
 
     const PagerStats& stats() const { return stats_; }
     void resetStats() { stats_ = PagerStats{}; }
@@ -61,6 +89,7 @@ private:
     std::list<Frame> lru_;  // front = most recently used
     std::unordered_map<PageId, std::list<Frame>::iterator> frames_;
     PagerStats stats_;
+    PageObserver* observer_ = nullptr;
 };
 
 }  // namespace minidb

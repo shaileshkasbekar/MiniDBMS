@@ -82,7 +82,15 @@ std::vector<Token> tokenize(const std::string& sql) {
             if (!closed) throw DbError("Unterminated string literal starting at position " + std::to_string(tok.pos));
             tok.type = TokenType::String;
         } else {
-            static const char* const twoCharSymbols[] = {"<=", ">=", "!=", "<>"};
+            if (c == '$' && i + 1 < n && isDigit(sql[i + 1])) {  // $1, $2 ...: prepared-statement parameter
+                size_t start = i++;
+                while (i < n && isDigit(sql[i])) ++i;
+                tok.type = TokenType::Symbol;
+                tok.text = sql.substr(start, i - start);
+                tokens.push_back(std::move(tok));
+                continue;
+            }
+            static const char* const twoCharSymbols[] = {"<=", ">=", "!=", "<>", "||"};
             tok.type = TokenType::Symbol;
             for (const char* s : twoCharSymbols) {
                 if (i + 1 < n && sql[i] == s[0] && sql[i + 1] == s[1]) {
@@ -91,7 +99,7 @@ std::vector<Token> tokenize(const std::string& sql) {
                 }
             }
             if (tok.text.empty()) {
-                if (std::string("(),;*=<>+-/.").find(c) == std::string::npos)
+                if (std::string("(),;*=<>+-/.%?").find(c) == std::string::npos)
                     throw DbError(std::string("Unexpected character '") + c + "' at position " + std::to_string(i));
                 tok.text = std::string(1, c);
             }

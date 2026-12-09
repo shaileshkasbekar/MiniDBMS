@@ -60,11 +60,13 @@ const char* Pager::read(PageId id) { return fetch(id).data.get(); }
 
 char* Pager::write(PageId id) {
     Frame& f = fetch(id);
+    if (observer_) observer_->beforeModify(*this, id, f.data.get());
     f.dirty = true;
     return f.data.get();
 }
 
 PageId Pager::allocatePage() {
+    if (observer_) observer_->beforeAllocate(*this, pageCount_);
     evictIfFull();
     PageId id = pageCount_++;
     lru_.push_front(Frame{id, true, std::make_unique<char[]>(PAGE_SIZE)});  // zero-filled
@@ -82,6 +84,7 @@ void Pager::evictIfFull() {
 }
 
 void Pager::writeToDisk(const Frame& frame) {
+    if (observer_) observer_->beforeDiskWrite(*this);
     file_.clear();
     file_.seekp(static_cast<std::streamoff>(frame.id) * PAGE_SIZE);
     file_.write(frame.data.get(), PAGE_SIZE);
@@ -100,6 +103,46 @@ void Pager::flush() {
     }
     file_.flush();
     if (!file_) throw DbError("flush failed on '" + path_ + "'");
+}
+
+void Pager::discardCache() {
+    lru_.clear();
+    frames_.clear();
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path_, ec);
+    pageCount_ = ec ? 0 : static_cast<PageId>(size / PAGE_SIZE);
+}
+
+void Pager::restorePage(PageId id, const char* data) {
+    while (id >= pageCount_) {  // the page was never written back: recreate it
+        evictIfFull();
+        const PageId nid = pageCount_++;
+        lru_.push_front(Frame{nid, true, std::make_unique<char[]>(PAGE_SIZE)});
+        frames_[nid] = lru_.begin();
+    }
+    Frame& f = fetch(id);
+    std::memcpy(f.data.get(), data, PAGE_SIZE);
+    f.dirty = true;
+}
+
+void Pager::truncate(PageId pages) {
+    for (auto it = lru_.begin(); it != lru_.end();) {
+        if (it->id >= pages) {
+            frames_.erase(it->id);
+            it = lru_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    file_.flush();
+    file_.close();
+    std::error_code ec;
+    if (std::filesystem::file_size(path_, ec) > static_cast<uintmax_t>(pages) * PAGE_SIZE)
+        std::filesystem::resize_file(path_, static_cast<uintmax_t>(pages) * PAGE_SIZE, ec);
+    file_.open(path_, std::ios::in | std::ios::out | std::ios::binary);
+    if (!file_) throw DbError("cannot reopen file '" + path_ + "'");
+    if (ec) throw DbError("cannot truncate '" + path_ + "': " + ec.message());
+    pageCount_ = std::min(pageCount_, pages);
 }
 
 }  // namespace minidb

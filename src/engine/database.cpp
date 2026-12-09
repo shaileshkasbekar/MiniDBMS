@@ -1,13 +1,14 @@
 #include "engine/database.h"
 
 #include <algorithm>
-#include <map>
+#include <deque>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <unordered_set>
 
+#include "engine/executor.h"
 #include "engine/expression.h"
-#include "engine/join.h"
 #include "sql/parser.h"
 #include "storage/record.h"
 
@@ -15,7 +16,11 @@ namespace fs = std::filesystem;
 
 namespace minidb {
 
-namespace {
+using namespace dbdetail;
+
+// ---------------------------------------------------------------- helpers
+
+namespace dbdetail {
 
 // Converts a value to the column's type, enforcing NOT NULL.
 Value coerceForColumn(const Value& v, const Column& c) {
@@ -38,39 +43,129 @@ Value coerceForColumn(const Value& v, const Column& c) {
                   v.typeName() + " (" + v.toSqlLiteral() + ")");
 }
 
-bool sameKey(const Value& a, const Value& b) {
-    if (a.isNull() || b.isNull()) return a.isNull() && b.isNull();
-    return a.asInt() == b.asInt();
+std::string countOf(uint64_t n, const char* noun) { return std::to_string(n) + " " + noun + (n == 1 ? "" : "s"); }
+
+std::string keyText(const std::vector<Value>& values) {
+    if (values.size() == 1) return values[0].toSqlLiteral();
+    std::string s = "(";
+    for (size_t i = 0; i < values.size(); ++i) s += (i ? ", " : "") + values[i].toSqlLiteral();
+    return s + ")";
 }
 
-std::string countOf(uint64_t n, const char* noun) {
-    return std::to_string(n) + " " + noun + (n == 1 ? "" : "s");
+}  // namespace dbdetail
+
+namespace {
+
+std::string joinNames(const std::vector<std::string>& names) {
+    std::string s;
+    for (size_t i = 0; i < names.size(); ++i) s += (i ? ", " : "") + names[i];
+    return s;
 }
 
-DbError duplicateError(const IndexInfo& ix, int64_t key) {
-    return DbError("Duplicate value " + std::to_string(key) + " for unique column '" + ix.column + "' (index " +
-                   ix.name + ")");
+std::string valueKeyOrNull(const Value& v) {
+    std::string k;
+    return valueKey(v, k) ? k : std::string("\x01NULL");
+}
+
+}  // namespace
+
+// --------------------------------------------------------------- indexes
+
+void Database::configureIndex(IndexHandle& h, const TableSchema& schema) {
+    h.columns.clear();
+    for (const std::string& name : h.info.keyColumns()) {
+        const int c = schema.findColumn(name);
+        if (c < 0) throw DbError("corrupt catalog: index '" + h.info.name + "' on unknown column '" + name + "'");
+        h.columns.push_back(c);
+    }
+    h.column = h.columns[0];
+    h.hashed = h.columns.size() > 1 || schema.columns[static_cast<size_t>(h.column)].type != DataType::Int;
+}
+
+bool Database::IndexHandle::keyOf(const Row& row, int64_t& key) const {
+    if (!hashed) {
+        const Value& v = row[static_cast<size_t>(column)];
+        if (v.isNull()) return false;
+        key = v.asInt();
+        return true;
+    }
+    std::vector<Value> values;
+    for (int c : columns) {
+        const Value& v = row[static_cast<size_t>(c)];
+        if (v.isNull()) return false;
+        values.push_back(v);
+    }
+    key = indexHashKey(values);
+    return true;
+}
+
+bool Database::IndexHandle::sameKey(const Row& a, const Row& b) const {
+    for (int c : columns)
+        if (valueKeyOrNull(a[static_cast<size_t>(c)]) != valueKeyOrNull(b[static_cast<size_t>(c)])) return false;
+    return true;
+}
+
+// Rows whose key equals the key of `keyRow` (hashed keys are re-checked).
+std::vector<RowId> Database::lookupRows(TableHandle& t, IndexHandle& ix, const Row& keyRow) {
+    std::vector<RowId> out;
+    int64_t key;
+    if (!ix.keyOf(keyRow, key)) return out;
+    std::string buf;
+    for (uint64_t packed : ix.tree->find(key)) {
+        const RowId rid = RowId::unpack(packed);
+        if (ix.hashed) {
+            if (!t.heap->get(rid, buf)) throw DbError("Index '" + ix.info.name + "' points to a missing row");
+            if (!ix.sameKey(deserializeRow(buf.data(), buf.size(), t.schema.columns), keyRow)) continue;
+        }
+        out.push_back(rid);
+    }
+    return out;
+}
+
+Database::IndexHandle* Database::singleColumnIndex(TableHandle& t, size_t col, bool uniqueOnly) {
+    for (IndexHandle* ix : t.indexes)
+        if (ix->columns.size() == 1 && ix->column == static_cast<int>(col) && (!uniqueOnly || ix->info.unique))
+            return ix;
+    return nullptr;
+}
+
+namespace {
+
+DbError duplicateError(const IndexInfo& ix, const std::vector<Value>& key) {
+    const std::vector<std::string> cols = ix.keyColumns();
+    return DbError("Duplicate value " + keyText(key) + " for unique column" + (cols.size() > 1 ? "s '" : " '") +
+                   joinNames(cols) + "' (index " + ix.name + ")");
 }
 
 }  // namespace
 
 // ----------------------------------------------------------- open / close
 
-Database::Database(const std::string& dataDir) : dir_(dataDir) {
+Database::Database(const std::string& dataDir, DatabaseOptions options) : dir_(dataDir), options_(options) {
     std::error_code ec;
     fs::create_directories(dir_, ec);
     if (!fs::is_directory(dir_)) throw DbError("cannot create data directory '" + dir_ + "'");
     lock_ = std::make_unique<DirectoryLock>(dir_);
+    // Crash recovery runs before any data file is opened.
+    recovery_ = TransactionManager::recover(dir_);
+    txn_ = std::make_unique<TransactionManager>(dir_, options_.syncCommits);
     catalog_.load((fs::path(dir_) / "catalog.dat").string());
-    for (const auto& [name, schema] : catalog_.tables) openTable(schema);
-    for (const auto& [name, info] : catalog_.indexes) openIndex(info);
+    openAll();
 }
 
 Database::~Database() {
+    if (crashed_) return;
     try {
+        if (txn_->active()) rollbackAndReload();  // an unfinished transaction never survives
         flush();
+        txn_->checkpoint();
     } catch (...) {
     }
+}
+
+void Database::crashForTesting() {
+    txn_->simulateCrash();
+    crashed_ = true;
 }
 
 std::string Database::tablePath(const std::string& name) const { return (fs::path(dir_) / (name + ".tbl")).string(); }
@@ -79,7 +174,8 @@ std::string Database::indexPath(const std::string& name) const { return (fs::pat
 void Database::openTable(const TableSchema& schema) {
     auto h = std::make_unique<TableHandle>();
     h->schema = schema;
-    h->heap = std::make_unique<HeapFile>(tablePath(schema.name));
+    h->heap = std::make_unique<HeapFile>(tablePath(schema.name), options_.cachePages);
+    txn_->attach(h->heap->pager(), schema.name + ".tbl");
     tables_[schema.name] = std::move(h);
 }
 
@@ -87,11 +183,30 @@ void Database::openIndex(const IndexInfo& info) {
     TableHandle& t = table(info.table);
     auto ih = std::make_unique<IndexHandle>();
     ih->info = info;
-    ih->column = t.schema.findColumn(info.column);
-    if (ih->column < 0) throw DbError("corrupt catalog: index '" + info.name + "' on unknown column");
-    ih->tree = std::make_unique<BPlusTree>(indexPath(info.name));
+    configureIndex(*ih, t.schema);
+    ih->tree = std::make_unique<BPlusTree>(indexPath(info.name), BPlusTree::LEAF_CAPACITY,
+                                           BPlusTree::INTERNAL_CAPACITY, options_.cachePages);
+    txn_->attach(ih->tree->pager(), info.name + ".idx");
     t.indexes.push_back(ih.get());
     indexes_[info.name] = std::move(ih);
+}
+
+void Database::closeAll() {
+    for (auto& [n, ix] : indexes_) {
+        ix->tree->flush();
+        txn_->detach(ix->tree->pager());
+    }
+    for (auto& [n, t] : tables_) {
+        t->heap->flush();
+        txn_->detach(t->heap->pager());
+    }
+    indexes_.clear();
+    tables_.clear();
+}
+
+void Database::openAll() {
+    for (const auto& [name, schema] : catalog_.tables) openTable(schema);
+    for (const auto& [name, info] : catalog_.indexes) openIndex(info);
 }
 
 Database::TableHandle& Database::table(const std::string& name) {
@@ -148,173 +263,159 @@ std::vector<QueryResult> Database::executeScript(const std::string& sql) {
     return results;
 }
 
+namespace {
+
+bool isDdl(const Statement& s) {
+    return std::holds_alternative<CreateTableStmt>(s) || std::holds_alternative<DropTableStmt>(s) ||
+           std::holds_alternative<CreateIndexStmt>(s) || std::holds_alternative<DropIndexStmt>(s) ||
+           std::holds_alternative<CreateViewStmt>(s) || std::holds_alternative<DropViewStmt>(s) ||
+           std::holds_alternative<AlterTableStmt>(s) || std::holds_alternative<AnalyzeStmt>(s);
+}
+
+}  // namespace
+
+// Every statement runs inside a transaction: the explicit one started by
+// BEGIN, or an automatic one that commits (or rolls back) with the statement.
 QueryResult Database::executeStatement(Statement& stmt) {
+    QueryResult r;
+    if (std::holds_alternative<BeginStmt>(stmt)) {
+        txn_->begin(true);
+        r.message = "Transaction " + std::to_string(txn_->currentId()) + " started.";
+        return r;
+    }
+    if (std::holds_alternative<CommitStmt>(stmt)) {
+        if (!txn_->isExplicit()) throw DbError("COMMIT without an active transaction (use BEGIN first)");
+        const uint64_t id = txn_->currentId();
+        txn_->commit();
+        r.message = "Transaction " + std::to_string(id) + " committed.";
+        return r;
+    }
+    if (std::holds_alternative<RollbackStmt>(stmt)) {
+        if (!txn_->isExplicit()) throw DbError("ROLLBACK without an active transaction (use BEGIN first)");
+        const uint64_t id = txn_->currentId();
+        rollbackAndReload();
+        r.message = "Transaction " + std::to_string(id) + " rolled back.";
+        return r;
+    }
+    if (std::holds_alternative<CheckpointStmt>(stmt)) {
+        if (txn_->isExplicit()) throw DbError("CHECKPOINT is not allowed inside a transaction; COMMIT first");
+        const uint64_t bytes = txn_->log().sizeBytes();
+        txn_->checkpoint();
+        r.message = "Checkpoint complete (" + std::to_string(bytes) + " bytes of log released).";
+        return r;
+    }
+    // Prepared statements are kept per connection, outside transactions.
+    if (auto* p = std::get_if<PrepareStmt>(&stmt)) return execPrepare(*p);
+    if (auto* p = std::get_if<DeallocateStmt>(&stmt)) return execDeallocate(*p);
+    if (auto* p = std::get_if<ExecuteStmt>(&stmt)) return execExecute(*p);
+    if (isDdl(stmt)) {
+        prepareDdl(stmt);
+        return runStatement(stmt);
+    }
+
+    const bool autocommit = !txn_->active();
+    txn_->begin(false);
+    const uint64_t touchedBefore = txn_->pagesTouched();
+    try {
+        r = runStatement(stmt);
+    } catch (const std::exception& e) {
+        if (autocommit) {
+            rollbackAndReload();
+            throw;
+        }
+        if (txn_->pagesTouched() != touchedBefore) {  // half-applied: the transaction cannot continue
+            const uint64_t id = txn_->currentId();
+            rollbackAndReload();
+            throw DbError(std::string(e.what()) + " (the statement had already changed data, so transaction " +
+                          std::to_string(id) + " was rolled back)");
+        }
+        throw;  // nothing was changed: the transaction stays usable
+    }
+    if (autocommit) {
+        txn_->commit();
+        if (txn_->wantsCheckpoint()) txn_->checkpoint();
+    }
+    return r;
+}
+
+// DDL is not logged: it is refused inside a transaction and runs after a
+// checkpoint, so the log never mentions a file that DDL drops or recreates.
+void Database::prepareDdl(const Statement& stmt) {
+    if (txn_->isExplicit())
+        throw DbError(statementKind(stmt) +
+                      " is not allowed inside a transaction (schema changes are not transactional); COMMIT or "
+                      "ROLLBACK first");
+    txn_->checkpoint();
+}
+
+void Database::rollbackAndReload() {
+    txn_->rollback();
+    reloadHandles();
+}
+
+// Reopens every file so the cached metadata (row counts, B+ tree roots) is
+// read again from the restored pages.
+void Database::reloadHandles() {
+    for (auto& [n, ix] : indexes_) txn_->detach(ix->tree->pager());
+    for (auto& [n, t] : tables_) txn_->detach(t->heap->pager());
+    indexes_.clear();
+    tables_.clear();
+    openAll();
+}
+
+QueryResult Database::runStatement(Statement& stmt) {
     if (auto* s = std::get_if<CreateTableStmt>(&stmt)) return execCreateTable(*s);
     if (auto* s = std::get_if<DropTableStmt>(&stmt)) return execDropTable(*s);
     if (auto* s = std::get_if<CreateIndexStmt>(&stmt)) return execCreateIndex(*s);
     if (auto* s = std::get_if<DropIndexStmt>(&stmt)) return execDropIndex(*s);
+    if (auto* s = std::get_if<AlterTableStmt>(&stmt)) return execAlterTable(*s);
+    if (auto* s = std::get_if<AnalyzeStmt>(&stmt)) return execAnalyze(*s);
+    if (auto* s = std::get_if<ShowStatsStmt>(&stmt)) return execShowStats(*s);
     if (auto* s = std::get_if<InsertStmt>(&stmt)) return execInsert(*s);
     if (auto* s = std::get_if<SelectStmt>(&stmt)) return execSelect(*s);
     if (auto* s = std::get_if<UpdateStmt>(&stmt)) return execUpdate(*s);
     if (auto* s = std::get_if<DeleteStmt>(&stmt)) return execDelete(*s);
-    if (std::holds_alternative<ShowTablesStmt>(stmt)) return execShowTables();
+    if (auto* s = std::get_if<ShowTablesStmt>(&stmt)) return execShowTables(s->views);
+    if (auto* s = std::get_if<CreateViewStmt>(&stmt)) return execCreateView(*s);
+    if (auto* s = std::get_if<DropViewStmt>(&stmt)) return execDropView(*s);
     if (std::holds_alternative<ShowIndexesStmt>(stmt)) return execShowIndexes();
     if (auto* s = std::get_if<DescribeStmt>(&stmt)) return execDescribe(*s);
     throw DbError(statementKind(stmt) + " must be run through a Workspace (database-level command)");
-}
-
-// -------------------------------------------------------------------- DDL
-
-QueryResult Database::execCreateTable(CreateTableStmt& s) {
-    QueryResult r;
-    if (tables_.count(s.table)) {
-        if (s.ifNotExists) {
-            r.message = "Table '" + s.table + "' already exists (skipped).";
-            return r;
-        }
-        throw DbError("Table '" + s.table + "' already exists");
-    }
-
-    TableSchema schema;
-    schema.name = s.table;
-    std::set<std::string> names;
-    int pkCount = 0;
-    for (Column c : s.columns) {
-        if (!names.insert(c.name).second) throw DbError("Duplicate column name '" + c.name + "'");
-        if (c.primaryKey) {
-            ++pkCount;
-            c.notNull = true;
-            c.unique = false;  // implied by the primary key
-        }
-        if ((c.primaryKey || c.unique) && c.type != DataType::Int)
-            throw DbError("PRIMARY KEY / UNIQUE on column '" + c.name +
-                          "' requires type INT (B+ tree keys are 64-bit integers)");
-        schema.columns.push_back(c);
-    }
-    if (pkCount > 1) throw DbError("A table can have only one PRIMARY KEY column");
-
-    std::vector<IndexInfo> autoIndexes;
-    for (const Column& c : schema.columns) {
-        if (c.primaryKey) autoIndexes.push_back({"pk_" + s.table, s.table, c.name, true});
-        if (c.unique) autoIndexes.push_back({"uq_" + s.table + "_" + c.name, s.table, c.name, true});
-    }
-    for (const IndexInfo& ix : autoIndexes)
-        if (indexes_.count(ix.name)) throw DbError("Index name '" + ix.name + "' is already in use");
-
-    std::error_code ec;
-    fs::remove(tablePath(s.table), ec);  // leftover file from an earlier crash
-    catalog_.tables[s.table] = schema;
-    openTable(schema);
-    for (const IndexInfo& ix : autoIndexes) {
-        fs::remove(indexPath(ix.name), ec);
-        catalog_.indexes[ix.name] = ix;
-        openIndex(ix);
-    }
-    catalog_.save();
-    r.message = "Table '" + s.table + "' created.";
-    return r;
-}
-
-QueryResult Database::execDropTable(DropTableStmt& s) {
-    QueryResult r;
-    if (!tables_.count(s.table)) {
-        if (s.ifExists) {
-            r.message = "Table '" + s.table + "' does not exist (skipped).";
-            return r;
-        }
-        throw DbError("Table '" + s.table + "' does not exist");
-    }
-    std::vector<std::string> indexNames;
-    for (IndexHandle* ix : table(s.table).indexes) indexNames.push_back(ix->info.name);
-
-    std::error_code ec;
-    for (const std::string& name : indexNames) {
-        indexes_.erase(name);  // closes the file
-        catalog_.indexes.erase(name);
-        fs::remove(indexPath(name), ec);
-    }
-    tables_.erase(s.table);
-    catalog_.tables.erase(s.table);
-    fs::remove(tablePath(s.table), ec);
-    catalog_.save();
-    r.message = "Table '" + s.table + "' dropped.";
-    return r;
-}
-
-QueryResult Database::execCreateIndex(CreateIndexStmt& s) {
-    TableHandle& t = table(s.table);
-    if (indexes_.count(s.name)) throw DbError("Index '" + s.name + "' already exists");
-    const int col = t.schema.findColumn(s.column);
-    if (col < 0) throw DbError("Unknown column '" + s.column + "' in table '" + s.table + "'");
-    if (t.schema.columns[static_cast<size_t>(col)].type != DataType::Int)
-        throw DbError("Indexes are only supported on INT columns");
-
-    IndexInfo info{s.name, s.table, s.column, s.unique};
-    std::error_code ec;
-    fs::remove(indexPath(s.name), ec);
-
-    // Build the index from the existing rows.
-    uint64_t entries = 0;
-    std::string buildError;
-    {
-        BPlusTree tree(indexPath(s.name));
-        try {
-            t.heap->scan([&](RowId rid, const char* data, size_t len) {
-                Row row = deserializeRow(data, len, t.schema.columns);
-                const Value& v = row[static_cast<size_t>(col)];
-                if (v.isNull()) return true;
-                if (s.unique && tree.containsKey(v.asInt())) {
-                    buildError = std::string("Cannot create unique index: ") + duplicateError(info, v.asInt()).what();
-                    return false;
-                }
-                tree.insert(v.asInt(), rid.pack());
-                ++entries;
-                return true;
-            });
-        } catch (const std::exception& e) {
-            buildError = std::string("Failed to build index: ") + e.what();
-        }
-    }  // the tree file is closed here
-    if (!buildError.empty()) {
-        fs::remove(indexPath(s.name), ec);
-        throw DbError(buildError);
-    }
-    catalog_.indexes[s.name] = info;
-    openIndex(info);
-    catalog_.save();
-
-    QueryResult r;
-    r.message = "Index '" + s.name + "' created on " + s.table + "(" + s.column + ") with " +
-                (entries == 1 ? std::string("1 entry.") : std::to_string(entries) + " entries.");
-    return r;
-}
-
-QueryResult Database::execDropIndex(DropIndexStmt& s) {
-    auto it = indexes_.find(s.name);
-    if (it == indexes_.end()) throw DbError("Index '" + s.name + "' does not exist");
-    IndexHandle* ix = it->second.get();
-    TableHandle& t = table(ix->info.table);
-    const Column& c = t.schema.columns[static_cast<size_t>(ix->column)];
-    if ((c.primaryKey && s.name == "pk_" + t.schema.name) || (c.unique && s.name == "uq_" + t.schema.name + "_" + c.name))
-        throw DbError("Index '" + s.name + "' enforces a PRIMARY KEY/UNIQUE constraint and cannot be dropped");
-
-    t.indexes.erase(std::remove(t.indexes.begin(), t.indexes.end(), ix), t.indexes.end());
-    indexes_.erase(it);
-    catalog_.indexes.erase(s.name);
-    std::error_code ec;
-    fs::remove(indexPath(s.name), ec);
-    catalog_.save();
-    QueryResult r;
-    r.message = "Index '" + s.name + "' dropped.";
-    return r;
 }
 
 // ------------------------------------------------------------ row access
 
 AccessPlan Database::planFor(TableHandle& t, const Expr* where) {
     std::vector<IndexCandidate> candidates;
-    for (IndexHandle* ix : t.indexes) candidates.push_back({ix->info.name, ix->column, ix->info.unique});
-    return choosePlan(where, candidates);
+    for (IndexHandle* ix : t.indexes) {
+        IndexCandidate c;
+        c.name = ix->info.name;
+        c.column = ix->column;
+        c.unique = ix->info.unique;
+        c.columns = ix->columns;
+        c.hashed = ix->hashed;
+        candidates.push_back(c);
+    }
+    AccessPlan plan = choosePlan(where, candidates);
+    // With statistics (ANALYZE), an index is only used when it is cheaper
+    // than reading the whole table: a range that covers most rows costs more
+    // through random index reads than one sequential scan.
+    if (plan.useIndex && catalog_.stats.count(t.schema.name)) {
+        const RelationEstimate est = estimateFor(t);
+        const double matches = estimateIndexRows(plan, est);
+        const double indexCost = cost::kIndexProbe + matches * cost::kRandomRow;
+        const double scanCost = est.rows * cost::kSeqRow;
+        if (indexCost > scanCost) return AccessPlan{};
+    }
+    return plan;
+}
+
+RelationEstimate Database::estimateFor(TableHandle& t) {
+    std::vector<bool> unique(t.schema.columns.size(), false);
+    for (IndexHandle* ix : t.indexes)
+        if (ix->info.unique && ix->columns.size() == 1) unique[static_cast<size_t>(ix->column)] = true;
+    auto st = catalog_.stats.find(t.schema.name);
+    return estimateTable(t.schema, t.heap->rowCount(), st == catalog_.stats.end() ? nullptr : &st->second, unique);
 }
 
 // Feeds candidate rows to `visit` (which returns false to stop) and returns
@@ -345,6 +446,224 @@ uint64_t Database::scanRows(TableHandle& t, const AccessPlan& plan, const RowVis
     return examined;
 }
 
+RowId Database::writeUpdate(TableHandle& t, RowId rid, const Row& oldRow, const Row& newRow, const std::string& record) {
+    const RowId newRid = t.heap->update(rid, record);
+    for (IndexHandle* ix : t.indexes) {
+        int64_t ok = 0, nk = 0;
+        const bool ho = ix->keyOf(oldRow, ok), hn = ix->keyOf(newRow, nk);
+        if (newRid == rid && ho == hn && (!ho || ok == nk)) continue;
+        if (ho) ix->tree->erase(ok, rid.pack());
+        if (hn) ix->tree->insert(nk, newRid.pack());
+    }
+    return newRid;
+}
+
+void Database::eraseRow(TableHandle& t, RowId rid, const Row& row) {
+    for (IndexHandle* ix : t.indexes) {
+        int64_t key;
+        if (ix->keyOf(row, key)) ix->tree->erase(key, rid.pack());
+    }
+    t.heap->erase(rid);
+}
+
+// ------------------------------------------------------------ constraints
+
+// UNIQUE / PRIMARY KEY: `rows` must not repeat a key, nor match a stored row
+// other than those being replaced (UPDATE). Only indexes on `changedCols`
+// are checked when it is given.
+void Database::checkUnique(TableHandle& t, const std::vector<Row>& rows, const std::unordered_set<uint64_t>* replaced,
+                           const std::vector<size_t>* changedCols) {
+    for (IndexHandle* ix : t.indexes) {
+        if (!ix->info.unique) continue;
+        if (changedCols) {
+            bool touched = false;
+            for (int c : ix->columns)
+                touched |= std::find(changedCols->begin(), changedCols->end(), static_cast<size_t>(c)) != changedCols->end();
+            if (!touched) continue;
+        }
+        std::unordered_set<std::string> batch;
+        for (const Row& row : rows) {
+            int64_t key;
+            if (!ix->keyOf(row, key)) continue;  // NULLs never collide
+            std::vector<Value> vals;
+            std::string k;
+            for (int c : ix->columns) {
+                vals.push_back(row[static_cast<size_t>(c)]);
+                k += valueKeyOrNull(row[static_cast<size_t>(c)]) + '\x1f';
+            }
+            if (!batch.insert(k).second) throw duplicateError(ix->info, vals);
+            for (RowId other : lookupRows(t, *ix, row))
+                if (!replaced || !replaced->count(other.pack())) throw duplicateError(ix->info, vals);
+        }
+    }
+}
+
+bool Database::parentHasKey(TableHandle& parent, size_t col, const Value& v) {
+    Row keyRow(parent.schema.columns.size());
+    keyRow[col] = v;
+    if (IndexHandle* ix = singleColumnIndex(parent, col, false)) return !lookupRows(parent, *ix, keyRow).empty();
+    const std::string want = valueKeyOrNull(v);
+    bool found = false;
+    scanRows(parent, AccessPlan{}, [&](RowId, Row& row) {
+        found = valueKeyOrNull(row[col]) == want;
+        return !found;
+    });
+    return found;
+}
+
+// FOREIGN KEY on the child side: every non-NULL value must exist in the parent.
+void Database::checkForeignKeys(TableHandle& t, const std::vector<Row>& rows, const std::vector<size_t>* changedCols) {
+    for (const ForeignKey& fk : t.schema.foreignKeys) {
+        const size_t col = static_cast<size_t>(t.schema.findColumn(fk.column));
+        if (changedCols && std::find(changedCols->begin(), changedCols->end(), col) == changedCols->end()) continue;
+        TableHandle& parent = table(fk.refTable);
+        const size_t pcol = static_cast<size_t>(parent.schema.findColumn(fk.refColumn));
+        std::unordered_set<std::string> batchParents;  // self-reference: rows of the same statement count
+        if (&parent == &t)
+            for (const Row& r : rows) batchParents.insert(valueKeyOrNull(r[pcol]));
+        for (const Row& row : rows) {
+            const Value& v = row[col];
+            if (v.isNull()) continue;
+            if (batchParents.count(valueKeyOrNull(v))) continue;
+            if (!parentHasKey(parent, pcol, v))
+                throw DbError("Foreign key violation: " + t.schema.name + "." + fk.column + " = " + v.toSqlLiteral() +
+                              " has no matching row in " + fk.refTable + "(" + fk.refColumn + ") (constraint " +
+                              fk.name + ")");
+        }
+    }
+}
+
+// FOREIGN KEY on the parent side of UPDATE: a referenced value may not change
+// while child rows still use it.
+void Database::checkReferencedUpdate(TableHandle& t, const RowSet& targets, const std::vector<Row>& newRows) {
+    for (auto& [childName, child] : tables_) {
+        for (const ForeignKey& fk : child->schema.foreignKeys) {
+            if (fk.refTable != t.schema.name) continue;
+            const size_t pcol = static_cast<size_t>(t.schema.findColumn(fk.refColumn));
+            const size_t ccol = static_cast<size_t>(child->schema.findColumn(fk.column));
+            std::unordered_set<std::string> stillThere;
+            for (const Row& nr : newRows) stillThere.insert(valueKeyOrNull(nr[pcol]));
+            std::map<std::string, Value> gone;
+            for (size_t i = 0; i < targets.size(); ++i) {
+                const Value& ov = targets[i].second[pcol];
+                if (ov.isNull()) continue;
+                const std::string k = valueKeyOrNull(ov);
+                if (!stillThere.count(k)) gone.emplace(k, ov);
+            }
+            if (gone.empty()) continue;
+            std::unordered_set<uint64_t> updated;
+            if (child.get() == &t)
+                for (const auto& tr : targets) updated.insert(tr.first.pack());
+            scanRows(*child, AccessPlan{}, [&](RowId rid, Row& row) {
+                if (updated.count(rid.pack())) return true;
+                auto g = gone.find(valueKeyOrNull(row[ccol]));
+                if (g != gone.end())
+                    throw DbError("Cannot change " + t.schema.name + "." + fk.refColumn + " = " +
+                                  g->second.toSqlLiteral() + ": it is still referenced by " + childName + "." +
+                                  fk.column + " (constraint " + fk.name + ")");
+                return true;
+            });
+        }
+    }
+}
+
+// DELETE with ON DELETE RESTRICT / CASCADE / SET NULL. First the full set of
+// changes is worked out (cascades may reach further tables, or the same table
+// again), then RESTRICT is checked against it, and only then is anything
+// written. Returns the number of rows deleted from `t` by the statement itself.
+uint64_t Database::deleteWithReferences(TableHandle& t, RowSet targets, std::string& cascadeNote) {
+    struct Change {
+        std::map<uint64_t, Row> deleted;                           // rid -> row
+        std::map<uint64_t, std::pair<Row, std::set<size_t>>> nulled;  // rid -> row, columns set to NULL
+    };
+    std::map<std::string, Change> changes;
+    struct Blocker {
+        std::string table;
+        uint64_t rid;
+        std::string message;
+    };
+    std::vector<Blocker> blockers;
+
+    const uint64_t direct = targets.size();
+    std::deque<std::pair<std::string, RowSet>> work;
+    for (const auto& tr : targets) changes[t.schema.name].deleted.emplace(tr.first.pack(), tr.second);
+    work.emplace_back(t.schema.name, std::move(targets));
+
+    uint64_t cascaded = 0, setNull = 0;
+    while (!work.empty()) {
+        auto [parentName, batch] = std::move(work.front());
+        work.pop_front();
+        TableHandle& parent = table(parentName);
+        for (auto& [childName, child] : tables_) {
+            for (const ForeignKey& fk : child->schema.foreignKeys) {
+                if (fk.refTable != parentName) continue;
+                const size_t pcol = static_cast<size_t>(parent.schema.findColumn(fk.refColumn));
+                const size_t ccol = static_cast<size_t>(child->schema.findColumn(fk.column));
+                std::map<std::string, Value> keys;
+                for (const auto& [rid, row] : batch)
+                    if (!row[pcol].isNull()) keys.emplace(valueKeyOrNull(row[pcol]), row[pcol]);
+                if (keys.empty()) continue;
+                RowSet next;
+                Change& ch = changes[childName];
+                scanRows(*child, AccessPlan{}, [&](RowId rid, Row& row) {
+                    auto k = keys.find(valueKeyOrNull(row[ccol]));
+                    if (k == keys.end() || ch.deleted.count(rid.pack())) return true;
+                    switch (fk.onDelete) {
+                        case FkAction::Restrict:
+                            blockers.push_back({childName, rid.pack(),
+                                                "Cannot delete from " + parentName + ": " + fk.refColumn + " = " +
+                                                    k->second.toSqlLiteral() + " is still referenced by " + childName +
+                                                    "." + fk.column + " (constraint " + fk.name +
+                                                    "; use ON DELETE CASCADE or SET NULL, or delete the child rows first)"});
+                            break;
+                        case FkAction::Cascade:
+                            ch.deleted.emplace(rid.pack(), row);
+                            next.emplace_back(rid, row);
+                            ++cascaded;
+                            break;
+                        case FkAction::SetNull: {
+                            auto& entry = ch.nulled[rid.pack()];
+                            if (entry.second.empty()) {
+                                entry.first = row;
+                                ++setNull;
+                            }
+                            entry.second.insert(ccol);
+                            break;
+                        }
+                    }
+                    return true;
+                });
+                if (!next.empty()) work.emplace_back(childName, std::move(next));
+            }
+        }
+    }
+    for (const Blocker& b : blockers)
+        if (!changes[b.table].deleted.count(b.rid)) throw DbError(b.message);
+
+    // Apply: SET NULL updates first (rows that are also deleted are skipped).
+    for (auto& [name, ch] : changes) {
+        TableHandle& tt = table(name);
+        for (auto& [rid, entry] : ch.nulled) {
+            if (ch.deleted.count(rid)) continue;
+            Row nr = entry.first;
+            for (size_t c : entry.second) nr[c] = coerceForColumn(Value::Null(), tt.schema.columns[c]);
+            writeUpdate(tt, RowId::unpack(rid), entry.first, nr, serializeRow(nr, tt.schema.columns));
+        }
+    }
+    for (auto& [name, ch] : changes) {
+        TableHandle& tt = table(name);
+        for (const auto& [rid, row] : ch.deleted) eraseRow(tt, RowId::unpack(rid), row);
+    }
+    if (cascaded || setNull) {
+        cascadeNote = " (";
+        if (cascaded) cascadeNote += countOf(cascaded, "related row") + " deleted by ON DELETE CASCADE";
+        if (cascaded && setNull) cascadeNote += ", ";
+        if (setNull) cascadeNote += countOf(setNull, "related row") + " set to NULL";
+        cascadeNote += ")";
+    }
+    return direct;
+}
+
 // -------------------------------------------------------------------- DML
 
 QueryResult Database::execInsert(InsertStmt& s) {
@@ -364,20 +683,63 @@ QueryResult Database::execInsert(InsertStmt& s) {
         }
     }
 
-    // Phase 1: evaluate, type-check and encode every row before writing any,
-    // so a bad row does not leave the statement half applied.
+    QueryExecutor executor(*this);
+    std::vector<Row> values;
+    if (s.select) {
+        // INSERT ... SELECT: the query runs completely before any row is written,
+        // so it never sees the rows it inserts.
+        values = executor.rowsOf(*s.select);
+        for (const Row& v : values)
+            if (v.size() != target.size())
+                throw DbError("INSERT ... SELECT returns " + std::to_string(v.size()) + " columns but " +
+                              std::to_string(target.size()) + " are expected");
+    } else {
+        const Scope empty;
+        BindContext bc;
+        bc.scope = &empty;
+        EvalContext ctx;
+        const Row none;
+        ctx.row = &none;
+        ctx.bind = &bc;
+        ctx.runner = &executor;
+        for (auto& exprs : s.rows) {
+            if (exprs.size() != target.size())
+                throw DbError("Column count doesn't match value count (expected " + std::to_string(target.size()) +
+                              ", got " + std::to_string(exprs.size()) + ")");
+            Row v;
+            for (ExprPtr& e : exprs) {
+                if (containsColumnRef(*e)) throw DbError("Column references are not allowed in VALUES");
+                if (containsAggregate(*e)) throw DbError("Aggregate functions are not allowed in VALUES");
+                bindExpr(*e, bc);
+                v.push_back(evalExpr(*e, ctx));
+            }
+            values.push_back(std::move(v));
+        }
+    }
+    QueryResult r = insertRows(t, target, std::move(values));
+    r.rowsExamined = executor.rowsExamined();
+    return r;
+}
+
+// Writes rows given as values for the `target` columns; the other columns
+// get their DEFAULT (or NULL).
+QueryResult Database::insertRows(TableHandle& t, const std::vector<size_t>& target, std::vector<Row> values) {
+    const std::vector<Column>& cols = t.schema.columns;
+    // Phase 1: type-check and encode every row before writing any, so a bad
+    // row does not leave the statement half applied.
     std::vector<Row> rows;
     std::vector<std::string> records;
-    for (auto& exprs : s.rows) {
-        if (exprs.size() != target.size())
-            throw DbError("Column count doesn't match value count (expected " + std::to_string(target.size()) +
-                          ", got " + std::to_string(exprs.size()) + ")");
+    for (Row& v : values) {
         Row row(cols.size());
-        for (size_t i = 0; i < exprs.size(); ++i) {
-            if (containsColumnRef(*exprs[i])) throw DbError("Column references are not allowed in VALUES");
-            row[target[i]] = evalExpr(*exprs[i], Row{});
+        std::vector<bool> given(cols.size(), false);
+        for (size_t i = 0; i < target.size(); ++i) {
+            row[target[i]] = std::move(v[i]);
+            given[target[i]] = true;
         }
-        for (size_t c = 0; c < cols.size(); ++c) row[c] = coerceForColumn(row[c], cols[c]);
+        for (size_t c = 0; c < cols.size(); ++c) {
+            if (!given[c] && cols[c].hasDefault) row[c] = cols[c].defaultValue;
+            row[c] = coerceForColumn(row[c], cols[c]);
+        }
         records.push_back(serializeRow(row, cols));
         if (records.back().size() > HeapFile::MAX_RECORD_SIZE)
             throw DbError("Row too large (" + std::to_string(records.back().size()) + " bytes, max " +
@@ -385,28 +747,18 @@ QueryResult Database::execInsert(InsertStmt& s) {
         rows.push_back(std::move(row));
     }
 
-    // Phase 2: unique constraints (against the table and within the batch).
-    for (IndexHandle* ix : t.indexes) {
-        if (!ix->info.unique) continue;
-        std::unordered_set<int64_t> batchKeys;
-        for (const Row& row : rows) {
-            const Value& v = row[static_cast<size_t>(ix->column)];
-            if (v.isNull()) continue;
-            if (!batchKeys.insert(v.asInt()).second || ix->tree->containsKey(v.asInt()))
-                throw duplicateError(ix->info, v.asInt());
-        }
-    }
+    // Phase 2: constraints (against the table and within the batch).
+    checkUnique(t, rows, nullptr, nullptr);
+    checkForeignKeys(t, rows, nullptr);
 
     // Phase 3: write rows and index entries.
     for (size_t i = 0; i < rows.size(); ++i) {
         RowId rid = t.heap->insert(records[i]);
         for (IndexHandle* ix : t.indexes) {
-            const Value& v = rows[i][static_cast<size_t>(ix->column)];
-            if (!v.isNull()) ix->tree->insert(v.asInt(), rid.pack());
+            int64_t key;
+            if (ix->keyOf(rows[i], key)) ix->tree->insert(key, rid.pack());
         }
     }
-    flushTable(t);
-
     QueryResult r;
     r.rowsAffected = rows.size();
     r.message = countOf(rows.size(), "row") + " inserted.";
@@ -415,304 +767,24 @@ QueryResult Database::execInsert(InsertStmt& s) {
 
 // ----------------------------------------------------------------- SELECT
 
-namespace {
-
-// One output column of a SELECT: a column position in the (combined) row, or
-// an aggregate over one.
-struct OutItem {
-    AggFunc agg;
-    bool star;      // COUNT(*)
-    size_t column;  // unused for COUNT(*)
-};
-
-// The resolved shape of a SELECT: output columns, their labels and the sort keys.
-struct SelectShape {
-    std::vector<OutItem> out;
-    std::vector<std::string> labels;
-    bool hasAgg = false;
-    std::vector<std::pair<size_t, bool>> order;  // row position, descending
-};
-
-SelectShape resolveSelectShape(const SelectStmt& s, const Scope& scope, bool joinQuery) {
-    SelectShape sh;
-    bool hasPlain = false;
-    std::map<std::string, size_t> aliasToOut;
-    for (const SelectItem& item : s.items) {
-        if (item.agg == AggFunc::None && item.star) {  // * or t.*
-            size_t first = 0, count = scope.width();
-            if (!item.table.empty()) {
-                const Scope::Source* src = scope.findSource(item.table);
-                if (!src) throw DbError("Unknown table or alias '" + item.table + "' in " + item.table + ".*");
-                first = src->first;
-                count = src->count;
-            }
-            for (size_t c = first; c < first + count; ++c) {
-                sh.out.push_back({AggFunc::None, false, c});
-                const std::string& name = scope.columns()[c].name;
-                // In a join, a name that exists in several tables is labelled t.name.
-                sh.labels.push_back(joinQuery && scope.isDuplicateName(name) ? scope.qualifiedName(c) : name);
-            }
-            hasPlain = true;
-            continue;
-        }
-        size_t col = 0;
-        if (!item.star) col = scope.resolve(item.table, item.column);
-        if ((item.agg == AggFunc::Sum || item.agg == AggFunc::Avg) && scope.columns()[col].type == DataType::Text)
-            throw DbError(item.label() + " requires a numeric column");
-        (item.agg == AggFunc::None ? hasPlain : sh.hasAgg) = true;
-        sh.out.push_back({item.agg, item.star, col});
-        sh.labels.push_back(item.label());
-        if (!item.alias.empty()) aliasToOut[item.alias] = sh.out.size() - 1;
-    }
-    if (sh.hasAgg && hasPlain)
-        throw DbError("Cannot mix aggregate functions and plain columns (GROUP BY is not supported)");
-
-    for (const OrderItem& o : s.orderBy) {
-        auto alias = o.table.empty() ? aliasToOut.find(o.column) : aliasToOut.end();
-        if (alias != aliasToOut.end()) {  // ORDER BY <alias from the select list>
-            const OutItem& it = sh.out[alias->second];
-            if (it.agg != AggFunc::None) throw DbError("ORDER BY an aggregate is not supported (the result has one row)");
-            sh.order.emplace_back(it.column, o.desc);
-            continue;
-        }
-        try {
-            sh.order.emplace_back(scope.resolve(o.table, o.column), o.desc);
-        } catch (const DbError& e) {
-            throw DbError(std::string(e.what()) + " (in ORDER BY)");
-        }
-    }
-    return sh;
-}
-
-void sortRows(std::vector<Row>& rows, const std::vector<std::pair<size_t, bool>>& order) {
-    if (order.empty()) return;
-    std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
-        for (const auto& [col, desc] : order) {
-            const Value& x = a[col];
-            const Value& y = b[col];
-            int c;
-            if (x.isNull() || y.isNull())
-                c = x.isNull() == y.isNull() ? 0 : (x.isNull() ? -1 : 1);  // NULLs first
-            else
-                c = x.compare(y);
-            if (c != 0) return desc ? c > 0 : c < 0;
-        }
-        return false;
-    });
-}
-
-// Aggregates or projects the matching rows (already sorted) into `r`.
-QueryResult finishSelect(const SelectShape& sh, std::vector<Row>& matched, const std::optional<int64_t>& limit,
-                         const Scope& scope, QueryResult r) {
-    if (sh.hasAgg) {
-        Row result;
-        for (const OutItem& o : sh.out) {
-            if (o.agg == AggFunc::Count) {
-                uint64_t n = 0;
-                for (const Row& row : matched)
-                    if (o.star || !row[o.column].isNull()) ++n;
-                result.push_back(Value::Int(static_cast<int64_t>(n)));
-                continue;
-            }
-            Value acc;
-            uint64_t n = 0;
-            double sum = 0;
-            int64_t isum = 0;
-            for (const Row& row : matched) {
-                const Value& v = row[o.column];
-                if (v.isNull()) continue;
-                ++n;
-                if (o.agg == AggFunc::Sum || o.agg == AggFunc::Avg) {
-                    sum += v.asDouble();
-                    if (v.isInt()) isum += v.asInt();
-                } else if (acc.isNull() || (o.agg == AggFunc::Min ? v.compare(acc) < 0 : v.compare(acc) > 0)) {
-                    acc = v;
-                }
-            }
-            if (n == 0) {
-                result.push_back(Value::Null());
-            } else if (o.agg == AggFunc::Sum) {
-                result.push_back(scope.columns()[o.column].type == DataType::Int ? Value::Int(isum) : Value::Double(sum));
-            } else if (o.agg == AggFunc::Avg) {
-                result.push_back(Value::Double(sum / static_cast<double>(n)));
-            } else {
-                result.push_back(acc);
-            }
-        }
-        r.rows.push_back(std::move(result));
-        if (limit && *limit == 0) r.rows.clear();
-        return r;
-    }
-
-    if (limit && matched.size() > static_cast<size_t>(*limit)) matched.resize(static_cast<size_t>(*limit));
-    r.rows.reserve(matched.size());
-    for (Row& row : matched) {
-        Row projected;
-        projected.reserve(sh.out.size());
-        for (const OutItem& o : sh.out) projected.push_back(row[o.column]);  // copy: t.col may appear twice
-        r.rows.push_back(std::move(projected));
-    }
-    return r;
-}
-
-// EXPLAIN output: the access/join steps, then filter, aggregate, sort, limit.
-QueryResult explainSelect(const std::vector<std::pair<std::string, std::string>>& steps, const SelectStmt& s,
-                          bool hasAgg) {
-    QueryResult e;
-    e.columns = {"step", "detail"};
-    for (const auto& [step, detail] : steps) e.rows.push_back({Value::Text(step), Value::Text(detail)});
-    if (s.where) e.rows.push_back({Value::Text("filter"), Value::Text(exprToString(*s.where))});
-    if (hasAgg) e.rows.push_back({Value::Text("aggregate"), Value::Text("single group over all matching rows")});
-    if (!s.orderBy.empty()) {
-        std::string desc;
-        for (const OrderItem& o : s.orderBy)
-            desc += (desc.empty() ? "" : ", ") + (o.table.empty() ? "" : o.table + ".") + o.column + (o.desc ? " DESC" : " ASC");
-        e.rows.push_back({Value::Text("sort"), Value::Text(desc)});
-    }
-    if (s.limit) e.rows.push_back({Value::Text("limit"), Value::Text(std::to_string(*s.limit))});
-    return e;
-}
-
-}  // namespace
-
-QueryResult Database::execSelect(SelectStmt& s) {
-    if (s.limit && *s.limit < 0) throw DbError("LIMIT must not be negative");
-    if (!s.joins.empty()) return execJoinSelect(s);
-
-    TableHandle& t = table(s.table);
-    const Scope scope = Scope::forTable(t.schema, s.alias);
-    if (s.where) bindExpr(*s.where, scope);
-    const SelectShape sh = resolveSelectShape(s, scope, false);
-    QueryResult r;
-    r.columns = sh.labels;
-
-    const AccessPlan plan = planFor(t, s.where.get());
-    r.accessPath = describeAccess(plan, t.schema);
-    if (s.explain) return explainSelect({{"access", r.accessPath}}, s, sh.hasAgg);
-
-    // Fetch matching rows. Without ORDER BY / aggregates we can stop at LIMIT.
-    const bool stopEarly = s.limit && sh.order.empty() && !sh.hasAgg;
-    std::vector<Row> matched;
-    if (!(stopEarly && *s.limit == 0)) {
-        r.rowsExamined = scanRows(t, plan, [&](RowId, Row& row) {
-            if (s.where && !isTrue(evalExpr(*s.where, row))) return true;
-            matched.push_back(std::move(row));
-            return !(stopEarly && matched.size() >= static_cast<size_t>(*s.limit));
-        });
-    }
-    sortRows(matched, sh.order);
-    return finishSelect(sh, matched, s.limit, scope, std::move(r));
-}
-
-// SELECT with JOINs. Tables are joined left to right: the rows produced so far
-// (the "left" side) are joined with the next table (the "right" side). Each
-// result row is the left row's values followed by the right row's values, so
-// every column keeps one position that bindExpr() resolves in advance, and
-// the existing evaluator, sorting and aggregation work unchanged.
-QueryResult Database::execJoinSelect(SelectStmt& s) {
-    // 1. The tables in FROM order and the layout of the combined row.
-    struct Ref {
-        TableHandle* t;
-        std::string alias;
-    };
-    std::vector<Ref> refs{{&table(s.table), s.alias}};
-    for (const JoinClause& j : s.joins) refs.push_back({&table(j.table), j.alias});
-    Scope scope;
-    for (const Ref& ref : refs) scope.addSource(ref.t->schema.name, ref.alias, ref.t->schema.columns);
-    auto sourceName = [&](size_t i) {
-        const Scope::Source& src = scope.sources()[i];
-        return src.qualifier == src.table ? src.table : src.table + " " + src.qualifier;
-    };
-
-    // 2. Bind each ON condition. It may use the tables joined so far plus the
-    //    new one (standard SQL), never a table that is joined later.
-    std::vector<JoinMethod> methods;
-    Scope prefix;
-    prefix.addSource(refs[0].t->schema.name, refs[0].alias, refs[0].t->schema.columns);
-    for (size_t k = 0; k < s.joins.size(); ++k) {
-        const size_t leftWidth = prefix.width();
-        prefix.addSource(refs[k + 1].t->schema.name, refs[k + 1].alias, refs[k + 1].t->schema.columns);
-        JoinClause& j = s.joins[k];
-        if (!j.on) {
-            methods.push_back(JoinMethod{});  // CROSS JOIN: every combination
-            continue;
-        }
-        try {
-            bindExpr(*j.on, prefix);
-        } catch (const DbError&) {
-            ExprPtr probe = j.on->clone();
-            bool usesLaterTable = true;
-            try {
-                bindExpr(*probe, scope);
-            } catch (const DbError&) {
-                usesLaterTable = false;
-            }
-            if (usesLaterTable)
-                throw DbError(std::string("The ON condition of ") + joinTypeName(j.type) + " " + sourceName(k + 1) +
-                              " uses a table that is joined later; ON may only use tables listed before it");
-            throw;
-        }
-        methods.push_back(chooseJoinMethod(j.on.get(), leftWidth, prefix));
-    }
-    if (s.where) bindExpr(*s.where, scope);
-    const SelectShape sh = resolveSelectShape(s, scope, true);
-
-    QueryResult r;
-    r.columns = sh.labels;
-    r.accessPath = sourceName(0);
-    for (size_t k = 0; k < s.joins.size(); ++k)
-        r.accessPath += std::string(" ") + joinTypeName(s.joins[k].type) + " " + sourceName(k + 1) + " [" +
-                        methods[k].describe() + "]";
-
-    if (s.explain) {
-        std::vector<std::pair<std::string, std::string>> steps;
-        for (size_t i = 0; i < refs.size(); ++i) steps.emplace_back("scan", "FULL TABLE SCAN on " + sourceName(i));
-        for (size_t k = 0; k < s.joins.size(); ++k) {
-            const JoinClause& j = s.joins[k];
-            std::string detail = std::string(joinTypeName(j.type)) + " " + sourceName(k + 1) + ": " + methods[k].describe();
-            if (methods[k].hash)
-                detail += " on " + scope.qualifiedName(methods[k].leftKey) + " = " + scope.qualifiedName(methods[k].rightKey);
-            detail += j.on ? ", condition " + exprToString(*j.on) : " (every combination of rows)";
-            steps.emplace_back("join", detail);
-        }
-        return explainSelect(steps, s, sh.hasAgg);
-    }
-
-    // 3. Read each table (a self join reads it twice) and join left to right.
-    auto readAll = [&](TableHandle& t) {
-        std::vector<Row> rows;
-        r.rowsExamined += scanRows(t, AccessPlan{}, [&](RowId, Row& row) {
-            rows.push_back(std::move(row));
-            return true;
-        });
-        return rows;
-    };
-    std::vector<Row> current = readAll(*refs[0].t);
-    size_t width = refs[0].t->schema.columns.size();
-    for (size_t k = 0; k < s.joins.size(); ++k) {
-        const std::vector<Row> right = readAll(*refs[k + 1].t);
-        const size_t rightWidth = refs[k + 1].t->schema.columns.size();
-        current = joinRows(current, width, right, rightWidth, s.joins[k].type, s.joins[k].on.get(), methods[k]);
-        width += rightWidth;
-    }
-
-    // 4. WHERE runs after the joins (so it also sees the NULLs of outer joins),
-    //    then sort / aggregate / LIMIT / project exactly as for one table.
-    std::vector<Row> matched;
-    if (s.where) {
-        for (Row& row : current)
-            if (isTrue(evalExpr(*s.where, row))) matched.push_back(std::move(row));
-    } else {
-        matched = std::move(current);
-    }
-    sortRows(matched, sh.order);
-    return finishSelect(sh, matched, s.limit, scope, std::move(r));
-}
+// SELECT (with joins, subqueries, GROUP BY, CTEs, windows, ...) runs in the
+// query executor; see engine/executor.h.
+QueryResult Database::execSelect(SelectStmt& s) { return QueryExecutor(*this).run(s); }
 
 QueryResult Database::execUpdate(UpdateStmt& s) {
     TableHandle& t = table(s.table);
     const std::vector<Column>& cols = t.schema.columns;
-    if (s.where) bindExpr(*s.where, t.schema);
+    const Scope scope = Scope::forTable(t.schema, "");
+    BindContext bc;
+    bc.scope = &scope;
+    QueryExecutor executor(*this);
+    EvalContext ctx;
+    ctx.bind = &bc;
+    ctx.runner = &executor;
+    if (s.where) {
+        if (containsAggregate(*s.where)) throw DbError("Aggregate functions are not allowed in WHERE");
+        bindExpr(*s.where, bc);
+    }
 
     std::vector<size_t> setCols;
     std::set<size_t> seen;
@@ -720,17 +792,19 @@ QueryResult Database::execUpdate(UpdateStmt& s) {
         int idx = t.schema.findColumn(a.column);
         if (idx < 0) throw DbError("Unknown column '" + a.column + "' in table '" + s.table + "'");
         if (!seen.insert(static_cast<size_t>(idx)).second) throw DbError("Column '" + a.column + "' assigned twice");
-        bindExpr(*a.value, t.schema);
+        if (containsAggregate(*a.value)) throw DbError("Aggregate functions are not allowed in SET");
+        bindExpr(*a.value, bc);
         setCols.push_back(static_cast<size_t>(idx));
     }
 
     // Phase 1: collect matching rows first (never modify while scanning).
     const AccessPlan plan = planFor(t, s.where.get());
-    std::vector<std::pair<RowId, Row>> targets;
+    RowSet targets;
     QueryResult r;
     r.accessPath = describeAccess(plan, t.schema);
     r.rowsExamined = scanRows(t, plan, [&](RowId rid, Row& row) {
-        if (!s.where || isTrue(evalExpr(*s.where, row))) targets.emplace_back(rid, std::move(row));
+        ctx.row = &row;
+        if (!s.where || isTrue(evalExpr(*s.where, ctx))) targets.emplace_back(rid, std::move(row));
         return true;
     });
 
@@ -739,46 +813,24 @@ QueryResult Database::execUpdate(UpdateStmt& s) {
     std::vector<std::string> records;
     for (const auto& [rid, oldRow] : targets) {
         Row nr = oldRow;
+        ctx.row = &oldRow;
         for (size_t i = 0; i < setCols.size(); ++i)
-            nr[setCols[i]] = coerceForColumn(evalExpr(*s.assignments[i].value, oldRow), cols[setCols[i]]);
+            nr[setCols[i]] = coerceForColumn(evalExpr(*s.assignments[i].value, ctx), cols[setCols[i]]);
         records.push_back(serializeRow(nr, cols));
         if (records.back().size() > HeapFile::MAX_RECORD_SIZE) throw DbError("Updated row is too large");
         newRows.push_back(std::move(nr));
     }
 
-    // Phase 3: unique constraints against the final state of the table.
+    // Phase 3: constraints against the final state of the table.
     std::unordered_set<uint64_t> targetRids;
     for (const auto& tr : targets) targetRids.insert(tr.first.pack());
-    for (IndexHandle* ix : t.indexes) {
-        if (!ix->info.unique) continue;
-        const size_t col = static_cast<size_t>(ix->column);
-        if (std::find(setCols.begin(), setCols.end(), col) == setCols.end()) continue;
-        std::unordered_set<int64_t> newKeys;
-        for (const Row& nr : newRows) {
-            if (nr[col].isNull()) continue;
-            const int64_t key = nr[col].asInt();
-            if (!newKeys.insert(key).second) throw duplicateError(ix->info, key);
-            for (uint64_t other : ix->tree->find(key))
-                if (!targetRids.count(other)) throw duplicateError(ix->info, key);
-        }
-    }
+    checkUnique(t, newRows, &targetRids, &setCols);
+    checkForeignKeys(t, newRows, &setCols);
+    checkReferencedUpdate(t, targets, newRows);
 
     // Phase 4: apply.
-    for (size_t i = 0; i < targets.size(); ++i) {
-        const RowId oldRid = targets[i].first;
-        const Row& oldRow = targets[i].second;
-        const RowId newRid = t.heap->update(oldRid, records[i]);
-        for (IndexHandle* ix : t.indexes) {
-            const size_t col = static_cast<size_t>(ix->column);
-            const Value& ov = oldRow[col];
-            const Value& nv = newRows[i][col];
-            if (newRid == oldRid && sameKey(ov, nv)) continue;
-            if (!ov.isNull()) ix->tree->erase(ov.asInt(), oldRid.pack());
-            if (!nv.isNull()) ix->tree->insert(nv.asInt(), newRid.pack());
-        }
-    }
-    flushTable(t);
-
+    for (size_t i = 0; i < targets.size(); ++i) writeUpdate(t, targets[i].first, targets[i].second, newRows[i], records[i]);
+    r.rowsExamined += executor.rowsExamined();
     r.rowsAffected = targets.size();
     r.message = countOf(targets.size(), "row") + " updated.";
     return r;
@@ -786,35 +838,45 @@ QueryResult Database::execUpdate(UpdateStmt& s) {
 
 QueryResult Database::execDelete(DeleteStmt& s) {
     TableHandle& t = table(s.table);
-    if (s.where) bindExpr(*s.where, t.schema);
+    const Scope scope = Scope::forTable(t.schema, "");
+    BindContext bc;
+    bc.scope = &scope;
+    QueryExecutor executor(*this);
+    EvalContext ctx;
+    ctx.bind = &bc;
+    ctx.runner = &executor;
+    if (s.where) {
+        if (containsAggregate(*s.where)) throw DbError("Aggregate functions are not allowed in WHERE");
+        bindExpr(*s.where, bc);
+    }
 
     const AccessPlan plan = planFor(t, s.where.get());
-    std::vector<std::pair<RowId, Row>> targets;
+    RowSet targets;
     QueryResult r;
     r.accessPath = describeAccess(plan, t.schema);
     r.rowsExamined = scanRows(t, plan, [&](RowId rid, Row& row) {
-        if (!s.where || isTrue(evalExpr(*s.where, row))) targets.emplace_back(rid, std::move(row));
+        ctx.row = &row;
+        if (!s.where || isTrue(evalExpr(*s.where, ctx))) targets.emplace_back(rid, std::move(row));
         return true;
     });
+    r.rowsExamined += executor.rowsExamined();
 
-    for (const auto& [rid, row] : targets) {
-        for (IndexHandle* ix : t.indexes) {
-            const Value& v = row[static_cast<size_t>(ix->column)];
-            if (!v.isNull()) ix->tree->erase(v.asInt(), rid.pack());
-        }
-        t.heap->erase(rid);
-    }
-    flushTable(t);
-
-    r.rowsAffected = targets.size();
-    r.message = countOf(targets.size(), "row") + " deleted.";
+    std::string note;
+    const uint64_t n = deleteWithReferences(t, std::move(targets), note);
+    r.rowsAffected = n;
+    r.message = countOf(n, "row") + " deleted" + note + ".";
     return r;
 }
 
 // ------------------------------------------------------------ metadata
 
-QueryResult Database::execShowTables() {
+QueryResult Database::execShowTables(bool views) {
     QueryResult r;
+    if (views) {
+        r.columns = {"view", "definition"};
+        for (const auto& [name, sql] : catalog_.views) r.rows.push_back({Value::Text(name), Value::Text(sql)});
+        return r;
+    }
     r.columns = {"table", "columns", "rows"};
     for (const auto& [name, t] : tables_)
         r.rows.push_back({Value::Text(name), Value::Int(static_cast<int64_t>(t->schema.columns.size())),
@@ -826,14 +888,145 @@ QueryResult Database::execShowIndexes() {
     QueryResult r;
     r.columns = {"index", "table", "column", "unique", "entries", "height"};
     for (const auto& [name, ix] : indexes_)
-        r.rows.push_back({Value::Text(name), Value::Text(ix->info.table), Value::Text(ix->info.column),
+        r.rows.push_back({Value::Text(name), Value::Text(ix->info.table), Value::Text(joinNames(ix->info.keyColumns())),
                           Value::Text(ix->info.unique ? "YES" : "NO"),
                           Value::Int(static_cast<int64_t>(ix->tree->size())),
                           Value::Int(static_cast<int64_t>(ix->tree->height()))});
     return r;
 }
 
+// ------------------------------------------------------------------ views
+
+namespace {
+
+SelectStmt parseViewQuery(const std::string& name, const std::string& sql) {
+    std::vector<Statement> stmts = parseSql(sql);
+    if (stmts.size() != 1 || !std::holds_alternative<SelectStmt>(stmts[0]))
+        throw DbError("View '" + name + "' must be defined by a single SELECT");
+    SelectStmt q = std::move(std::get<SelectStmt>(stmts[0]));
+    if (q.explain) throw DbError("A view cannot be defined by EXPLAIN");
+    return q;
+}
+
+}  // namespace
+
+QueryResult Database::execCreateView(CreateViewStmt& s) {
+    if (tables_.count(s.name)) throw DbError("A table named '" + s.name + "' already exists");
+    const bool exists = catalog_.views.count(s.name) > 0;
+    if (exists && !s.orReplace) throw DbError("View '" + s.name + "' already exists (use CREATE OR REPLACE VIEW)");
+    // Check the query now (unknown tables or columns, type errors) without
+    // reading its rows; a view may not use itself.
+    std::string previous;
+    if (exists) {
+        previous = catalog_.views[s.name];
+        catalog_.views.erase(s.name);
+    }
+    try {
+        SelectStmt q = parseViewQuery(s.name, s.sql);
+        q.explain = true;
+        QueryExecutor(*this).run(q);
+        std::vector<std::string> labels;
+        SelectStmt probe = parseViewQuery(s.name, s.sql);
+        probe.limit = 0;
+        QueryExecutor(*this).rowsOf(probe, &labels);
+        std::set<std::string> seen;
+        for (const std::string& l : labels)
+            if (!seen.insert(l).second)
+                throw DbError("View '" + s.name + "' would have two columns named '" + l + "' (use AS to rename one)");
+    } catch (...) {
+        if (exists) catalog_.views[s.name] = previous;
+        throw;
+    }
+    catalog_.views[s.name] = s.sql;
+    catalog_.save();
+    QueryResult r;
+    r.message = "View '" + s.name + "' " + (exists ? "replaced." : "created.");
+    return r;
+}
+
+QueryResult Database::execDropView(DropViewStmt& s) {
+    QueryResult r;
+    if (!catalog_.views.count(s.name)) {
+        if (s.ifExists) {
+            r.message = "View '" + s.name + "' does not exist (skipped).";
+            return r;
+        }
+        throw DbError("View '" + s.name + "' does not exist");
+    }
+    catalog_.views.erase(s.name);
+    catalog_.save();
+    r.message = "View '" + s.name + "' dropped.";
+    return r;
+}
+
+// ------------------------------------------------------ prepared statements
+
+QueryResult Database::execPrepare(PrepareStmt& s) {
+    Parser parser(s.sql);
+    std::vector<Statement> stmts = parser.parseAll();
+    if (stmts.size() != 1) throw DbError("PREPARE expects exactly one statement");
+    const Statement& inner = stmts[0];
+    if (std::holds_alternative<PrepareStmt>(inner) || std::holds_alternative<ExecuteStmt>(inner) ||
+        std::holds_alternative<DeallocateStmt>(inner))
+        throw DbError("Cannot prepare a " + statementKind(inner) + " statement");
+    const bool replaced = prepared_.count(s.name) > 0;
+    prepared_[s.name] = Prepared{s.sql, parser.paramCount()};
+    QueryResult r;
+    r.message = "Statement '" + s.name + "' prepared with " +
+                countOf(static_cast<uint64_t>(parser.paramCount()), "parameter") +
+                (replaced ? " (replacing the old one)." : ".");
+    return r;
+}
+
+QueryResult Database::execExecute(ExecuteStmt& s) {
+    auto it = prepared_.find(s.name);
+    if (it == prepared_.end()) throw DbError("Prepared statement '" + s.name + "' does not exist");
+    const Prepared& p = it->second;
+    if (static_cast<int>(s.params.size()) != p.params)
+        throw DbError("Prepared statement '" + s.name + "' expects " +
+                      countOf(static_cast<uint64_t>(p.params), "parameter") + ", got " +
+                      std::to_string(s.params.size()));
+    std::vector<Value> values;
+    for (ExprPtr& e : s.params) {
+        if (containsColumnRef(*e)) throw DbError("EXECUTE parameters must be constant values");
+        values.push_back(evalExpr(*e, Row{}));
+    }
+    std::vector<Statement> stmts = Parser(p.sql, &values).parseAll();
+    if (stmts.size() != 1) throw DbError("Prepared statement '" + s.name + "' is invalid");
+    if (executeDepth_ > 0) throw DbError("EXECUTE cannot be nested");
+    ++executeDepth_;
+    try {
+        QueryResult r = executeStatement(stmts[0]);
+        --executeDepth_;
+        return r;
+    } catch (...) {
+        --executeDepth_;
+        throw;
+    }
+}
+
+QueryResult Database::execDeallocate(DeallocateStmt& s) {
+    if (!prepared_.erase(s.name)) throw DbError("Prepared statement '" + s.name + "' does not exist");
+    QueryResult r;
+    r.message = "Statement '" + s.name + "' deallocated.";
+    return r;
+}
+
+// --------------------------------------------------------------- DESCRIBE
+
 QueryResult Database::execDescribe(DescribeStmt& s) {
+    auto view = catalog_.views.find(s.table);
+    if (view != catalog_.views.end() && !tables_.count(s.table)) {
+        SelectStmt q = parseViewQuery(s.table, view->second);
+        q.limit = 0;
+        std::vector<std::string> labels;
+        QueryExecutor(*this).rowsOf(q, &labels);
+        QueryResult r;
+        r.columns = {"column", "type", "nullable", "key"};
+        for (const std::string& l : labels)
+            r.rows.push_back({Value::Text(l), Value::Text("ANY"), Value::Text("YES"), Value::Text("VIEW")});
+        return r;
+    }
     TableHandle& t = table(s.table);
     QueryResult r;
     r.columns = {"column", "type", "nullable", "key"};
@@ -844,7 +1037,9 @@ QueryResult Database::execDescribe(DescribeStmt& s) {
         else if (c.unique) key = "UNI";
         else
             for (IndexHandle* ix : t.indexes)
-                if (ix->column == static_cast<int>(i)) key = ix->info.unique ? "UNI" : "MUL";
+                if (ix->column == static_cast<int>(i)) key = ix->info.unique && ix->columns.size() == 1 ? "UNI" : "MUL";
+        for (const ForeignKey& fk : t.schema.foreignKeys)
+            if (fk.column == c.name) key += (key.empty() ? "" : ",") + std::string("FK");
         r.rows.push_back({Value::Text(c.name), Value::Text(dataTypeName(c.type)),
                           Value::Text(c.notNull ? "NO" : "YES"), Value::Text(key)});
     }

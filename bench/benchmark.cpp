@@ -208,6 +208,77 @@ int main(int argc, char** argv) {
                     tree.pager().pageCount() * PAGE_SIZE / (1024.0 * 1024.0));
     }
 
+    // 8. Join algorithms: the same join forced to each algorithm, then the
+    //    optimizer's own choice. All must return the same number of rows.
+    {
+        const std::string jdir = "bench_join";
+        std::filesystem::remove_all(jdir);
+        Database db(jdir, DatabaseOptions{false, 2048});
+        const uint64_t orders = std::min<uint64_t>(rows, 20000), customers = std::max<uint64_t>(orders / 20, 50);
+        db.execute("CREATE TABLE customers (id INT PRIMARY KEY, city TEXT)");
+        db.execute("CREATE TABLE orders (id INT PRIMARY KEY, customer INT, amount INT)");
+        db.execute("CREATE INDEX orders_customer ON orders (customer)");
+        std::string sql;
+        for (uint64_t i = 0; i < customers; ++i)
+            sql += (sql.empty() ? "INSERT INTO customers VALUES " : ",") + std::string("(") + std::to_string(i) +
+                   ", 'city" + std::to_string(i % 10) + "')";
+        db.execute(sql);
+        for (uint64_t start = 0; start < orders; start += 1000) {
+            sql.clear();
+            for (uint64_t i = start; i < std::min(orders, start + 1000); ++i)
+                sql += (sql.empty() ? "INSERT INTO orders VALUES " : ",") + std::string("(") + std::to_string(i) + ", " +
+                       std::to_string(rng() % customers) + ", " + std::to_string(rng() % 1000) + ")";
+            db.execute(sql);
+        }
+        db.execute("ANALYZE");
+        const std::string full = "SELECT COUNT(*) FROM customers c JOIN orders o ON o.customer = c.id";
+        const std::string selective = "SELECT COUNT(*) FROM customers c JOIN orders o ON o.customer = c.id WHERE c.id < 5";
+        std::printf("\nJoin benchmark: %llu customers x %llu orders\n", static_cast<unsigned long long>(customers),
+                    static_cast<unsigned long long>(orders));
+        for (const auto& [label, query] : {std::pair<std::string, std::string>{"full join", full},
+                                           std::pair<std::string, std::string>{"selective join", selective}}) {
+            int64_t expected = -1;
+            for (JoinStrategy st : {JoinStrategy::NestedLoop, JoinStrategy::Hash, JoinStrategy::SortMerge,
+                                    JoinStrategy::IndexNestedLoop, JoinStrategy::Auto}) {
+                if (st == JoinStrategy::NestedLoop && label == "full join" && orders > 5000) continue;  // too slow
+                db.setJoinStrategy(st);
+                QueryResult r;
+                auto start = Clock::now();
+                const int reps = 3;
+                for (int k = 0; k < reps; ++k) r = db.execute(query);
+                const double ms = msSince(start);
+                const int64_t n = r.rows[0][0].asInt();
+                if (expected < 0) expected = n;
+                if (n != expected) verified = false;
+                std::string chosen = r.accessPath.substr(r.accessPath.rfind('[') + 1);
+                chosen.pop_back();
+                results.push_back({"Join (" + label + "): " +
+                                       (st == JoinStrategy::Auto ? "optimizer -> " + chosen : std::string(joinStrategyName(st))),
+                                   static_cast<uint64_t>(reps), ms, r.rowsExamined * reps, 0});
+            }
+        }
+        db.setJoinStrategy(JoinStrategy::Auto);
+
+        // 9. Transactions: autocommit (one log flush per statement) against
+        //    one explicit transaction for the same inserts.
+        db.execute("CREATE TABLE t (id INT PRIMARY KEY, v INT)");
+        const int n = 500;
+        auto start = Clock::now();
+        for (int i = 0; i < n; ++i) db.execute("INSERT INTO t VALUES (" + std::to_string(i) + ", 1)");
+        results.push_back({"INSERT, autocommit (1 txn per row)", static_cast<uint64_t>(n), msSince(start), 0, 0});
+        start = Clock::now();
+        db.execute("BEGIN");
+        for (int i = n; i < 2 * n; ++i) db.execute("INSERT INTO t VALUES (" + std::to_string(i) + ", 1)");
+        db.execute("COMMIT");
+        results.push_back({"INSERT, one explicit transaction", static_cast<uint64_t>(n), msSince(start), 0, 0});
+        start = Clock::now();
+        db.execute("BEGIN");
+        db.execute("UPDATE t SET v = 2");
+        db.execute("ROLLBACK");
+        results.push_back({"UPDATE all rows + ROLLBACK", 1, msSince(start), static_cast<uint64_t>(2 * n), 0});
+        if (db.execute("SELECT COUNT(*) FROM t WHERE v = 2").rows[0][0].asInt() != 0) verified = false;
+    }
+
     printTable();
     writeCsv("bench_results.csv");
     std::printf("\nResults written to bench_results.csv\n");

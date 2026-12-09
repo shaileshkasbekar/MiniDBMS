@@ -30,7 +30,7 @@ struct HttpResponse {
 enum class ParseStatus { Incomplete, Ok, Bad, TooLarge };
 
 constexpr size_t kMaxHeaderBytes = 16 * 1024;
-constexpr size_t kMaxBodyBytes = 1024 * 1024;
+constexpr size_t kMaxBodyBytes = 16 * 1024 * 1024;  // CSV/JSON imports
 
 // Parses raw bytes received so far. Incomplete means "read more".
 ParseStatus parseHttpRequest(const std::string& raw, HttpRequest& out);
@@ -38,8 +38,8 @@ std::string serializeResponse(const HttpResponse& r);
 std::string urlDecode(const std::string& s);
 const char* statusText(int status);
 
-// Minimal blocking HTTP/1.1 server. Requests are handled one at a time on the
-// calling thread, which matches the single-threaded database engine.
+// Minimal HTTP/1.1 server. Each connection is handled on its own thread
+// (up to maxThreads at once); the handler must be thread-safe.
 // Every response closes the connection.
 class HttpServer {
 public:
@@ -48,7 +48,7 @@ public:
     HttpServer(const HttpServer&) = delete;
     HttpServer& operator=(const HttpServer&) = delete;
 
-    void serve(const std::function<HttpResponse(const HttpRequest&)>& handler);
+    void serve(const std::function<HttpResponse(const HttpRequest&)>& handler, size_t maxThreads = 16);
 
 private:
     void handleConnection(uintptr_t client, const std::function<HttpResponse(const HttpRequest&)>& handler);

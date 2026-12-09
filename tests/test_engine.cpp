@@ -161,7 +161,10 @@ TEST(constraints_and_type_checks) {
 
     CHECK_THROWS_MSG(q(db, "CREATE TABLE users (a INT)"), "already exists");
     CHECK_THROWS_MSG(q(db, "CREATE TABLE t2 (a INT, a TEXT)"), "Duplicate column");
-    CHECK_THROWS_MSG(q(db, "CREATE TABLE t2 (a TEXT PRIMARY KEY)"), "requires type INT");
+    q(db, "CREATE TABLE t2 (a TEXT PRIMARY KEY)");  // TEXT keys use a hashed B+ tree index
+    q(db, "INSERT INTO t2 VALUES ('x')");
+    CHECK_THROWS_MSG(q(db, "INSERT INTO t2 VALUES ('x')"), "Duplicate value 'x'");
+    q(db, "DROP TABLE t2");
     CHECK_THROWS_MSG(q(db, "CREATE TABLE t2 (a INT PRIMARY KEY, b INT PRIMARY KEY)"), "only one PRIMARY KEY");
     q(db, "CREATE TABLE IF NOT EXISTS users (a INT)");  // no error
 
@@ -306,7 +309,7 @@ TEST(metadata_statements_and_formatting) {
                                 "+----+------+\n"
                                 "|  1 | Asha |\n"
                                 "+----+------+\n"));
-    CHECK_THROWS_MSG(db.execute("SELECT 1 FROM users; SELECT 2 FROM users"), "expected column name");
+    CHECK_THROWS_MSG(db.execute("SELECT 1 FROM users; SELECT 2 FROM users"), "one statement");
     CHECK_THROWS_MSG(db.execute("SHOW TABLES; SHOW TABLES"), "one statement");
     CHECK_THROWS_MSG(db.execute("  "), "Empty query");
     CHECK_EQ(db.executeScript("SHOW TABLES; SHOW INDEXES;").size(), 2u);

@@ -392,9 +392,14 @@ async function main() {
     const token = await cdp.eval(`document.querySelector('meta[name="minidb-token"]').content`);
     const otherTab = async (sql) =>
       (await fetch(base + "api/query", { method: "POST", headers: { "X-MiniDB-Token": token, "Content-Type": "application/json" }, body: JSON.stringify({ sql }) })).json();
-    const serverCurrent = async () => (await (await fetch(base + "api/databases", { headers: { "X-MiniDB-Token": token } })).json()).current;
+    // Each tab is its own server session (X-MiniDB-Session header); requests
+    // without the header use the shared "default" session.
+    const pageSession = await cdp.eval(`sessionStorage.getItem("minidb.session")`);
+    const serverCurrent = async (session) =>
+      (await (await fetch(base + "api/databases", { headers: { "X-MiniDB-Token": token, ...(session ? { "X-MiniDB-Session": session } : {}) } })).json()).current;
     await otherTab("USE main;");
-    check((await serverCurrent()) === "main", "another tab switched the server to 'main'");
+    check((await serverCurrent()) === "main", "another tab switched its own session to 'main'");
+    check((await serverCurrent(pageSession)) === "college", "this tab's session still uses 'college'");
     await cdp.typeInto("#sql", "SELECT roll_no, name FROM students;");
     await cdp.click("#runBtn");
     await waitUntil(() => cdp.eval(`document.getElementById("mTime").textContent !== "—" && !!document.querySelector("#resultBody tbody td:nth-child(3)")`), "query result");
@@ -403,26 +408,99 @@ async function main() {
         (await cdp.eval(`document.querySelectorAll("#resultBody tbody tr").length`)) === 1,
       "this page's query still ran in 'college' (not in main, which the other tab selected)"
     );
-    check((await serverCurrent()) === "college" && (await cdp.eval(`document.getElementById("dbName").textContent`)) === "college",
+    check((await serverCurrent(pageSession)) === "college" && (await cdp.eval(`document.getElementById("dbName").textContent`)) === "college",
       "server and page agree on 'college' afterwards");
 
-    // 14. A database dropped by another tab: nothing runs, the page shows the server's database.
+    // 14. Another tab cannot drop a database this tab is using (each tab is a
+    //     session); once this tab leaves it, the drop works and the list updates.
     await cdp.typeInto("#sql", "CREATE DATABASE tmpdb;\nUSE tmpdb;");
     await cdp.click("#runBtn");
     await waitUntil(() => cdp.eval(`document.getElementById("dbName").textContent === "tmpdb"`), "switch to tmpdb");
-    await otherTab("USE main; DROP DATABASE tmpdb;");
+    const refused = await otherTab("USE main; DROP DATABASE tmpdb;");
+    check(!refused.ok && String(refused.error).includes("using it"), `drop refused while this tab uses it: "${refused.error}"`);
     await cdp.typeInto("#sql", "CREATE TABLE should_not_exist (a INT);");
     await cdp.click("#runBtn");
-    await waitUntil(() => cdp.eval(`!document.getElementById("errorBox").hidden && document.getElementById("errorBox").textContent.includes("no longer exists")`), "dropped-database error");
-    check(true, `clear error: "${(await cdp.eval(`document.querySelector("#errorBox .err-msg").textContent`)).slice(0, 70)}…"`);
-    await waitUntil(() => cdp.eval(`document.getElementById("dbName").textContent === "main" && ![...document.getElementById("dbSelect").options].some(o => o.value === "tmpdb")`), "page follows server");
-    check(true, "page switched to the server's actual database ('main'); 'tmpdb' removed from the list");
+    await waitUntil(() => cdp.eval(`!!document.querySelector('.table-item[data-table="should_not_exist"]')`), "table created in tmpdb");
+    check(true, "this tab's statement ran in its own database 'tmpdb'");
+    await cdp.typeInto("#sql", "USE main;");
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`document.getElementById("dbName").textContent === "main"`), "back to main");
+    const dropped = await otherTab("DROP DATABASE tmpdb;");
+    check(dropped.ok, "another tab can drop 'tmpdb' once no session uses it");
+    await cdp.typeInto("#sql", "SHOW TABLES;");
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`![...document.getElementById("dbSelect").options].some(o => o.value === "tmpdb")`), "page follows server");
+    check(true, "'tmpdb' removed from this page's database list");
     const mainTables = await otherTab("SHOW TABLES;");
-    check(!JSON.stringify(mainTables.results).includes("should_not_exist"), "the CREATE TABLE was not executed anywhere");
+    check(!JSON.stringify(mainTables.results).includes("should_not_exist"), "the CREATE TABLE did not touch 'main'");
     await cdp.typeInto("#sql", "SELECT COUNT(*) FROM students;");
     await cdp.click("#runBtn");
     await waitUntil(() => cdp.eval(`document.querySelector("#resultBody tbody td:nth-child(2)")?.textContent === "4"`), "main students count");
     check(true, "main.students still has its own 4 rows (no data mixed between databases)");
+
+    // 15. Studio tools: plan view, ER diagram, profiler, advisor, transactions, backups, monitor.
+    console.log("\nStudio tools:");
+    const big = Array.from({ length: 120 }, (_, i) => `(${i}, ${i % 6})`).join(", ");
+    await cdp.typeInto("#sql", `CREATE TABLE dept (id INT PRIMARY KEY, title TEXT);\nINSERT INTO dept VALUES (0,'a'),(1,'b'),(2,'c'),(3,'d'),(4,'e'),(5,'f');\nCREATE TABLE staff (id INT PRIMARY KEY, dept INT REFERENCES dept(id) ON DELETE CASCADE);\nINSERT INTO staff VALUES ${big};\nSELECT * FROM staff WHERE dept = 3;`);
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`document.querySelectorAll("#resultBody tbody tr").length === 20 && !document.getElementById("viewSwitch").hidden`), "staff result and plan toggle");
+    await cdp.click('#viewSwitch .view-btn[data-view="plan"]');
+    await waitUntil(() => cdp.eval(`!!document.querySelector("#resultBody .plan-tree .plan-node")`), "plan tree");
+    check((await cdp.eval(`document.querySelector("#resultBody .plan").textContent`)).includes("staff"), "visual query plan shows the operator tree");
+    await cdp.screenshot(path.join(shotsDir, "7-plan.png"));
+    await cdp.click('#viewSwitch .view-btn[data-view="grid"]');
+
+    const openTool = async (name, ready) => {
+      await cdp.click(`.tool-btn[data-tool="${name}"]`);
+      await waitUntil(() => cdp.eval(`!document.getElementById("modal").hidden && (${ready})`), `${name} tool`);
+    };
+    const closeTool = () => cdp.click("#modalClose");
+
+    await openTool("er", `!!document.querySelector("#modalBody svg.er .er-link")`);
+    check((await cdp.eval(`document.querySelectorAll("#modalBody .er-table").length`)) >= 3, "ER diagram draws tables and FK links");
+    await cdp.screenshot(path.join(shotsDir, "8-er.png"));
+    await closeTool();
+
+    await openTool("profile", `document.querySelector("#modalBody").textContent.includes("WHERE dept = 3")`);
+    check(true, "profiler lists the executed statements");
+    await closeTool();
+
+    await openTool("advisor", `document.querySelector("#modalBody").textContent.includes("staff.dept")`);
+    await cdp.click("#modalBody .rec .btn.primary");
+    await waitUntil(() => cdp.eval(`document.getElementById("resultBody").textContent.includes("Index")`), "index created");
+    check(true, "index advisor suggests staff.dept and creates it with one click");
+    await closeTool();
+
+    await cdp.click("#beginBtn");
+    await waitUntil(() => cdp.eval(`!document.getElementById("txnState").hidden && !document.getElementById("commitBtn").disabled`), "transaction open");
+    await cdp.typeInto("#sql", "DELETE FROM staff;");
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`document.getElementById("resultBody").textContent.includes("deleted")`), "delete in txn");
+    await openTool("monitor", `document.querySelector("#modalBody").textContent.includes("(write transaction)")`);
+    check(true, "monitor shows this tab's transaction and its locks");
+    await closeTool();
+    await cdp.click("#rollbackBtn");
+    await waitUntil(() => cdp.eval(`document.getElementById("txnState").hidden`), "rolled back");
+    await cdp.typeInto("#sql", "SELECT COUNT(*) FROM staff;");
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`document.querySelector("#resultBody tbody td:nth-child(2)")?.textContent === "120"`), "rows back");
+    check(true, "BEGIN / ROLLBACK buttons undo the DELETE");
+
+    await openTool("backup", `!!document.querySelector("#modalBody .btn.primary")`);
+    await cdp.click("#modalBody .btn.primary");
+    await waitUntil(() => cdp.eval(`document.querySelectorAll("#modalBody tbody tr").length >= 1`), "backup listed");
+    check(true, "backup created from the Studio");
+    await closeTool();
+
+    await openTool("io", `!!document.getElementById("exTable")`);
+    check(true, "import / export panel lists the tables");
+    await closeTool();
+
+    await cdp.typeInto("#sql", "SELECT *\nFROM staff\nWHERE dept = = 3;");
+    await cdp.click("#runBtn");
+    await waitUntil(() => cdp.eval(`!!document.querySelector("#errorBox .err-snippet")`), "caret snippet");
+    const where = await cdp.eval(`document.querySelector("#errorBox .err-where").textContent`);
+    check(where.includes("Line 3"), `syntax error points at the line (${where})`);
 
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 420, height: 900, deviceScaleFactor: 1, mobile: true });
     await sleep(300);

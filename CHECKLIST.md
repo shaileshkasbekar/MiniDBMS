@@ -1,8 +1,8 @@
 # MiniDBMS — Project Checklist
 
-Last verified: 2026-11-21. Built with GCC 15.2 (MSYS2 MinGW-w64), CMake + Ninja,
-C++17, clean build with no warnings. All 7 C++ test suites pass (78 test cases,
-about 50,000 checks), and the browser end-to-end test passes 60/60 checks (headless Chrome).
+Last verified: 2026-12-09. Built with GCC 16.2 (MSYS2 MinGW-w64), CMake + Ninja,
+C++17. All 13 C++ test suites pass (135 test cases, about 69,000 checks), and the
+browser end-to-end test passes 72/72 checks (headless Chrome).
 
 Legend: ✅ done and covered by automated tests · 🟡 done, checked by hand only · ⬜ not done
 
@@ -44,6 +44,22 @@ Legend: ✅ done and covered by automated tests · 🟡 done, checked by hand on
 - ✅ Every dashboard request names the database it shows; the server validates and switches first, so a query never runs in another database (missing/locked database: nothing runs, clear error)
 - ✅ Dashboard reconnects by itself after a server restart and mirrors the server's selection
 - ✅ Clear error messages with positions for syntax errors
+
+### Advanced upgrade (see docs/UPGRADE_PLAN.md)
+- ✅ Transactions: BEGIN / COMMIT / ROLLBACK, write-ahead log, crash recovery, CHECKPOINT
+- ✅ GROUP BY / HAVING, DISTINCT, OFFSET, CASE, LIKE, IN, scalar functions
+- ✅ Subqueries (scalar, IN, EXISTS, correlated), CTEs incl. WITH RECURSIVE, UNION / INTERSECT / EXCEPT
+- ✅ Window functions ROW_NUMBER, RANK, DENSE_RANK, aggregates OVER (PARTITION BY … ORDER BY …)
+- ✅ Views, prepared statements (PREPARE / EXECUTE / DEALLOCATE), DEFAULT values
+- ✅ ALTER TABLE ADD / DROP / RENAME COLUMN, RENAME TO, ADD FOREIGN KEY
+- ✅ Foreign keys with ON DELETE RESTRICT / CASCADE / SET NULL
+- ✅ TEXT, DOUBLE and multi-column indexes; composite UNIQUE constraints
+- ✅ Cost-based optimizer: ANALYZE / SHOW STATS, selectivity estimates, join ordering, predicate pushdown
+- ✅ Join algorithms: nested loop, hash, sort-merge, index nested loop (chosen by cost); EXPLAIN ANALYZE
+- ✅ Lock manager: S/X table locks, strict 2PL, deadlock detection, timeouts; per-tab sessions; multi-threaded server
+- ✅ Studio: visual query plans, ER diagram, profiler, index advisor, CSV/JSON import/export, backup/restore, sessions & locks monitor, transaction buttons, error caret
+- ⬜ MVCC / snapshot isolation (strict 2PL is used instead — see the design notes)
+- ⬜ Range scans on TEXT / composite indexes (equality only)
 
 ### Query processing
 - ✅ Rule-based planner: index point lookup / index range scan / full scan

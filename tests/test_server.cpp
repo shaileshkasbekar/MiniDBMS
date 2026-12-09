@@ -15,6 +15,20 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// The web API serves sessions; requests without a session header use the
+// session "default", which this wrapper drives directly.
+struct TestWs {
+    SessionManager mgr;
+    std::shared_ptr<Session> s;
+    explicit TestWs(const std::string& dir, bool remember = false) : mgr(dir, remember), s(mgr.session("default")) {}
+    operator SessionManager&() { return mgr; }
+    QueryResult execute(const std::string& sql) { return s->execute(sql); }
+    std::vector<QueryResult> executeScript(const std::string& sql) { return s->executeScript(sql); }
+    void use(const std::string& name) { s->use(name); }
+    std::string currentName() const { return s->currentDatabase(); }
+};
+
+
 const char* kToken = "0123456789abcdef0123456789abcdef";
 const uint16_t kPort = 8080;
 
@@ -105,7 +119,7 @@ TEST(http_request_parsing) {
 }
 
 TEST(api_security_checks) {
-    Workspace db(mtest::freshDir("web_security"));
+    TestWs db(mtest::freshDir("web_security"));
     WebApi api(db, {kToken, makeWebDir(), kPort, 100});
 
     HttpRequest noToken = request("GET", "/api/stats", "", false);
@@ -141,7 +155,7 @@ TEST(api_security_checks) {
 }
 
 TEST(api_serves_whitelisted_static_files) {
-    Workspace db(mtest::freshDir("web_static"));
+    TestWs db(mtest::freshDir("web_static"));
     WebApi api(db, {kToken, makeWebDir(), kPort, 100});
     HttpResponse index = api.handle(request("GET", "/", "", false));
     CHECK_EQ(index.status, 200);
@@ -159,7 +173,7 @@ TEST(api_serves_whitelisted_static_files) {
 
 TEST(api_runs_sql_on_the_engine) {
     std::string dir = mtest::freshDir("web_sql");
-    Workspace db(dir);
+    TestWs db(dir);
     WebApi api(db, {kToken, makeWebDir(), kPort, 3});
 
     HttpResponse r = query(api,
@@ -215,7 +229,7 @@ TEST(api_runs_sql_on_the_engine) {
 }
 
 TEST(api_multiple_databases) {
-    Workspace ws(mtest::freshDir("web_dbs"));
+    TestWs ws(mtest::freshDir("web_dbs"));
     WebApi api(ws, {kToken, makeWebDir(), kPort, 100});
     HttpResponse r = query(api, "CREATE DATABASE college; USE college; CREATE TABLE s (id INT);");
     CHECK(contains(r.body, "\"ok\":true"));
@@ -240,13 +254,13 @@ TEST(api_databases_survive_a_server_restart) {
     const std::string root = mtest::freshDir("web_restart");
     const std::string web = makeWebDir();
     {
-        Workspace ws(root);
+        TestWs ws(root);
         WebApi api(ws, {kToken, web, kPort, 100});
         HttpResponse r = query(api, "CREATE DATABASE college; USE college; CREATE TABLE s (id INT PRIMARY KEY, name TEXT);"
                                     "INSERT INTO s VALUES (7, 'persisted');");
         CHECK(contains(r.body, "\"ok\":true"));
     }  // "server stopped"
-    Workspace ws(root);
+    TestWs ws(root);
     WebApi api(ws, {"fedcba9876543210fedcba9876543210", web, kPort, 100});  // new session token
     HttpRequest oldTab = request("GET", "/api/databases");                  // a tab from before the restart
     CHECK_EQ(api.handle(oldTab).status, 401);
@@ -263,7 +277,7 @@ TEST(api_databases_survive_a_server_restart) {
 }
 
 TEST(api_runs_join_queries_through_the_engine) {
-    Workspace ws(mtest::freshDir("web_join"));
+    TestWs ws(mtest::freshDir("web_join"));
     WebApi api(ws, {kToken, makeWebDir(), kPort, 100});
     query(api, "CREATE TABLE students (student_id INT PRIMARY KEY, name TEXT, dept_id INT);"
                "CREATE TABLE departments (dept_id INT PRIMARY KEY, dept_name TEXT);"
@@ -286,14 +300,14 @@ TEST(api_runs_join_queries_through_the_engine) {
 
 namespace {
 
-Value scalar(Workspace& ws, const std::string& sql) { return ws.execute(sql).rows.at(0).at(0); }
+Value scalar(TestWs& ws, const std::string& sql) { return ws.execute(sql).rows.at(0).at(0); }
 
 HttpResponse queryIn(WebApi& api, const std::string& database, const std::string& sql) {
     return api.handle(request("POST", "/api/query",
                               "{\"sql\":" + jsonString(sql) + ",\"database\":" + jsonString(database) + "}"));
 }
 
-std::vector<std::string> tablesOf(Workspace& ws, const std::string& db) {
+std::vector<std::string> tablesOf(TestWs& ws, const std::string& db) {
     const std::string before = ws.currentName();
     ws.use(db);
     std::vector<std::string> names;
@@ -305,7 +319,7 @@ std::vector<std::string> tablesOf(Workspace& ws, const std::string& db) {
 }  // namespace
 
 TEST(api_each_request_runs_in_the_database_the_page_shows) {
-    Workspace ws(mtest::freshDir("web_select"));
+    TestWs ws(mtest::freshDir("web_select"));
     WebApi api(ws, {kToken, makeWebDir(), kPort, 100});
     ws.executeScript("CREATE DATABASE college; CREATE DATABASE school;"
                      "USE college; CREATE TABLE students (id INT PRIMARY KEY, name TEXT); INSERT INTO students VALUES (1, 'College A');"
@@ -346,7 +360,7 @@ TEST(api_each_request_runs_in_the_database_the_page_shows) {
 
 TEST(api_rejects_missing_invalid_or_locked_databases_without_executing) {
     const std::string root = mtest::freshDir("web_select_errors");
-    Workspace ws(root);
+    TestWs ws(root);
     WebApi api(ws, {kToken, makeWebDir(), kPort, 100});
     ws.executeScript("CREATE DATABASE college; CREATE DATABASE tmp; USE college;");
 
@@ -382,12 +396,12 @@ TEST(api_server_restart_resumes_the_selected_database) {
     const std::string root = mtest::freshDir("web_select_restart");
     const std::string web = makeWebDir();
     {
-        Workspace ws(root, true);  // as minidb_server does
+        TestWs ws(root, true);  // as minidb_server does
         WebApi api(ws, {kToken, web, kPort, 100});
         query(api, "CREATE DATABASE college; USE college; CREATE TABLE s (id INT PRIMARY KEY, name TEXT);"
                    "INSERT INTO s VALUES (1, 'kept');");
     }  // server stopped
-    Workspace ws(root, true);  // server restarted
+    TestWs ws(root, true);  // server restarted
     WebApi api(ws, {kToken, web, kPort, 100});
     HttpResponse r = api.handle(request("GET", "/api/databases"));  // a freshly loaded page asks first
     CHECK(contains(r.body, "\"current\":\"college\""));
@@ -396,6 +410,84 @@ TEST(api_server_restart_resumes_the_selected_database) {
     r = queryIn(api, "main", "SHOW TABLES");  // selecting another database still works
     CHECK(contains(r.body, "\"database\":\"main\""));
     CHECK_EQ(ws.currentName(), std::string("main"));
+}
+
+TEST(api_studio_endpoints) {
+    std::string dir = mtest::freshDir("web_studio");
+    TestWs db(dir);
+    WebApi api(db, {kToken, makeWebDir(), kPort, 5000});
+    auto post = [&](const std::string& path, const std::string& body) { return api.handle(request("POST", path, body)); };
+
+    std::string ins = "INSERT INTO orders VALUES ";
+    for (int i = 0; i < 120; ++i) ins += (i ? ",(" : "(") + std::to_string(i) + "," + std::to_string(i % 9) + ")";
+    query(api, "CREATE TABLE customers (id INT PRIMARY KEY, name TEXT);"
+               "CREATE TABLE orders (id INT PRIMARY KEY, cust INT REFERENCES customers(id) ON DELETE CASCADE);");
+    query(api, "INSERT INTO customers VALUES (0,'a'),(1,'b'),(2,'c'),(3,'d'),(4,'e'),(5,'f'),(6,'g'),(7,'h'),(8,'i')");
+    query(api, ins);
+
+    // Visual plan in query results.
+    HttpResponse r = query(api, "SELECT * FROM orders WHERE cust = 3");
+    CHECK(contains(r.body, "\"plan\":{"));
+
+    // ER diagram data.
+    r = api.handle(request("GET", "/api/er"));
+    CHECK(contains(r.body, "\"name\":\"orders\""));
+    CHECK(contains(r.body, "\"refTable\":\"customers\""));
+    CHECK(contains(r.body, "\"onDelete\":\"CASCADE\""));
+    CHECK(contains(r.body, "\"pk\":true"));
+
+    // Profiler and index advisor.
+    query(api, "SELECT * FROM orders WHERE cust = 4");
+    r = api.handle(request("GET", "/api/profile"));
+    CHECK(contains(r.body, "WHERE cust = 4"));
+    CHECK(contains(r.body, "\"rowsExamined\":120"));
+    r = api.handle(request("GET", "/api/recommendations"));
+    CHECK(contains(r.body, "\"column\":\"cust\""));
+    CHECK(contains(r.body, "CREATE INDEX idx_orders_cust"));
+
+    // Monitoring.
+    query(api, "BEGIN; SELECT * FROM customers;");
+    r = api.handle(request("GET", "/api/sessions"));
+    CHECK(contains(r.body, "\"inTransaction\":true"));
+    CHECK(contains(r.body, "\"resource\":\"(write transaction)\""));
+    CHECK(contains(r.body, "\"resource\":\"customers\""));
+    CHECK(contains(r.body, "\"lockStats\":{"));
+    query(api, "ROLLBACK");
+
+    // Export.
+    r = post("/api/export", "{\"table\":\"customers\",\"format\":\"csv\"}");
+    CHECK(contains(r.body, "\"filename\":\"customers.csv\""));
+    CHECK(contains(r.body, "id,name\\r\\n0,a\\r\\n"));
+    r = post("/api/export", "{\"sql\":\"SELECT name FROM customers WHERE id = 1\",\"format\":\"json\"}");
+    CHECK(contains(r.body, "\\\"name\\\": \\\"b\\\""));
+    r = post("/api/export", "{\"sql\":\"DELETE FROM customers\"}");
+    CHECK_EQ(r.status, 400);
+    CHECK_EQ(query(api, "SELECT COUNT(*) FROM customers").body.find("[[9]]") != std::string::npos, true);
+
+    // Import: all rows or nothing.
+    r = post("/api/import", "{\"table\":\"customers\",\"format\":\"csv\",\"data\":\"id,name\\n20,x\\n21,y\\n\"}");
+    CHECK(contains(r.body, "\"rows\":2"));
+    r = post("/api/import", "{\"table\":\"customers\",\"format\":\"json\",\"data\":\"[{\\\"id\\\":30},{\\\"id\\\":20}]\"}");
+    CHECK(contains(r.body, "\"ok\":false"));
+    CHECK(contains(r.body, "nothing was imported"));
+    CHECK(contains(query(api, "SELECT COUNT(*) FROM customers").body, "[[11]]"));
+    r = post("/api/import", "{\"table\":\"nope\",\"data\":\"id\\n1\"}");
+    CHECK(contains(r.body, "does not exist"));
+
+    // Backup and restore.
+    r = post("/api/backup", "{}");
+    CHECK(contains(r.body, "\"ok\":true"));
+    r = api.handle(request("GET", "/api/backups"));
+    CHECK(contains(r.body, "\"database\":\"main\""));
+    const size_t at = r.body.find("\"name\":\"") + 8;
+    const std::string name = r.body.substr(at, r.body.find('"', at) - at);
+    r = post("/api/restore", "{\"backup\":" + jsonString(name) + ",\"target\":\"restored\"}");
+    CHECK(contains(r.body, "\"ok\":true"));
+    r = post("/api/restore", "{\"backup\":" + jsonString(name) + ",\"target\":\"restored\"}");
+    CHECK(contains(r.body, "already exists"));
+    r = api.handle(request("GET", "/api/databases"));
+    CHECK(contains(r.body, "\"restored\""));
+    CHECK_EQ(api.handle(request("GET", "/api/export")).status, 405);
 }
 
 int main() { return mtest::runAll(); }

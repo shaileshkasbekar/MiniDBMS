@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MiniDBMS: Advanced Features Guide</title>
+<style>
+  @page {
+    size: A4;
+    margin: 18mm 17mm 18mm 17mm;
+    @bottom-center { content: "MiniDBMS: Advanced Features Guide  ·  page " counter(page); font: 8.5pt "Segoe UI", Arial, sans-serif; color: #6b7785; }
+  }
+  @page :first { @bottom-center { content: none; } }
+
+  :root { --green: #15803d; --green-l: #22c55e; --green-bg: #ecfdf3; --ink: #1d2733; --dim: #5b6776; --line: #d9e1ea; --code-bg: #f4f7fa; }
+  * { box-sizing: border-box; }
+  body { font: 10.4pt/1.5 "Segoe UI", Arial, sans-serif; color: var(--ink); margin: 0; }
+  h1 { font-size: 21pt; color: var(--green); margin: 0 0 8px; border-bottom: 3px solid var(--green-l); padding-bottom: 6px; break-before: page; }
+  h2 { font-size: 14pt; color: var(--ink); margin: 20px 0 6px; break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 14px 0 4px; color: var(--green); break-after: avoid; }
+  p { margin: 5px 0 8px; }
+  ul, ol { margin: 4px 0 8px; padding-left: 20px; }
+  li { margin: 2px 0; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 9.4pt; background: var(--code-bg); padding: 0 3px; border-radius: 3px; }
+  pre { font: 9pt/1.42 Consolas, "Courier New", monospace; background: var(--code-bg); border: 1px solid var(--line); border-left: 4px solid var(--green-l);
+        border-radius: 4px; padding: 8px 10px; margin: 6px 0 10px; white-space: pre-wrap; break-inside: avoid; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 9.6pt; }
+  th { background: #e9f7ef; color: #14532d; text-align: left; font-weight: 600; }
+  th, td { border: 1px solid var(--line); padding: 4px 7px; vertical-align: top; }
+  tr { break-inside: avoid; }
+  .box { border: 1px solid #b7e4c7; background: var(--green-bg); border-radius: 6px; padding: 8px 12px; margin: 8px 0 12px; break-inside: avoid; }
+  .box.warn { border-color: #f5d48a; background: #fff8e6; }
+  .box.idea { border-color: #bcd7f5; background: #f0f7ff; }
+  .box b:first-child { color: var(--green); }
+  .box.warn b:first-child { color: #92400e; }
+  .box.idea b:first-child { color: #1d4ed8; }
+  figure { margin: 8px 0 14px; text-align: center; break-inside: avoid; }
+  figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 4px; }
+  figcaption { font-size: 8.8pt; color: var(--dim); margin-top: 3px; }
+  .small { font-size: 9pt; color: var(--dim); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .qa dt { font-weight: 600; margin-top: 8px; break-after: avoid; }
+  .qa dd { margin: 2px 0 0 14px; }
+  .qa div { break-inside: avoid; }
+  .cover { height: 255mm; display: flex; flex-direction: column; justify-content: center; }
+  .cover .tag { color: var(--green); font-weight: 700; letter-spacing: 3px; font-size: 10pt; }
+  .cover h1 { break-before: auto; border: none; font-size: 32pt; color: var(--ink); margin: 6px 0 4px; padding: 0; }
+  .cover .sub { font-size: 14pt; color: var(--dim); margin-bottom: 28px; }
+  .cover .bar { height: 6px; width: 120px; background: var(--green-l); border-radius: 3px; margin-bottom: 28px; }
+  .cover ul { font-size: 11pt; line-height: 1.8; }
+  .toc { columns: 2; column-gap: 28px; font-size: 10.4pt; }
+  .toc div { break-inside: avoid; padding: 2px 0; }
+  .yes { color: #166534; font-weight: 700; } .no { color: #b91c1c; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ COVER -->
+<section class="cover">
+  <div class="tag">MINIDBMS · ADVANCED UPGRADE</div>
+  <h1>Advanced Features Guide</h1>
+  <div class="sub">Transactions, recovery, the cost-based optimizer, join algorithms,<br>advanced SQL, concurrency and the new MiniDB Studio, explained simply</div>
+  <div class="bar"></div>
+  <ul>
+    <li>Every feature explained in <b>plain language first</b>, then how it really works in the code</li>
+    <li>Real examples you can type, with the real output of the program</li>
+    <li>Diagrams, measured benchmark numbers and screenshots</li>
+    <li>Design decisions (and why MVCC was <i>not</i> used), limitations</li>
+    <li>Viva questions with short answers at the end</li>
+  </ul>
+  <p class="small" style="margin-top:40px">Companion to <i>MiniDBMS_Project_Guide.pdf</i>, which explains the basic engine
+     (pages, B+ tree, parser, planner, multiple databases). This guide covers only what the upgrade added.<br>
+     All numbers were measured on the real project: 13 C++ test suites (135 test cases, about 69,000 checks) and a 72-check browser test, all passing.</p>
+</section>
+
+<!-- ============================================================ CONTENTS -->
+<h1>Contents</h1>
+<div class="toc">
+  <div>1. What is new, at a glance</div>
+  <div>2. How to build, run and test</div>
+  <div>3. Transactions (BEGIN / COMMIT / ROLLBACK)</div>
+  <div>4. Write-ahead log and crash recovery</div>
+  <div>5. Advanced SQL</div>
+  <div>6. Schema features: ALTER, foreign keys, indexes</div>
+  <div>7. Prepared statements and views</div>
+  <div>8. The cost-based optimizer</div>
+  <div>9. Join algorithms</div>
+  <div>10. Concurrency: sessions and locks</div>
+  <div>11. Deadlocks</div>
+  <div>12. Why strict 2PL and not MVCC</div>
+  <div>13. MiniDB Studio: the new tools</div>
+  <div>14. Import, export, backup and restore</div>
+  <div>15. Testing</div>
+  <div>16. Benchmark results</div>
+  <div>17. Source-code map of the new files</div>
+  <div>18. Design decisions and limitations</div>
+  <div>19. Viva questions and answers</div>
+  <div>20. One-page summary</div>
+</div>
+
+<!-- ============================================================ 1 -->
+<h1>1. What is new, at a glance</h1>
+<p>The original MiniDBMS could already store tables on disk, use B+ tree indexes, run SQL and show results in a web
+dashboard. The upgrade turned it into a much more complete database. The rule was: <b>do not rebuild the engine</b>.
+Add each feature on top, keep old database files working, and run all tests after every step.</p>
+
+<table>
+  <tr><th style="width:24%">Area</th><th>What you can do now</th><th style="width:30%">Simple meaning</th></tr>
+  <tr><td>Transactions</td><td><code>BEGIN; … COMMIT;</code> or <code>ROLLBACK;</code></td><td>Do many changes as one "all or nothing" unit</td></tr>
+  <tr><td>Recovery</td><td>Write-ahead log <code>wal.log</code>, automatic recovery after a crash, <code>CHECKPOINT</code></td><td>A power cut never leaves half-done changes</td></tr>
+  <tr><td>Advanced SQL</td><td>GROUP BY, HAVING, DISTINCT, OFFSET, CASE, LIKE, IN, subqueries, EXISTS, CTEs (WITH, WITH RECURSIVE), UNION / INTERSECT / EXCEPT, window functions (ROW_NUMBER, RANK, DENSE_RANK, SUM OVER…)</td><td>Ask much more complex questions in one query</td></tr>
+  <tr><td>Schema</td><td>ALTER TABLE, FOREIGN KEY with CASCADE / SET NULL / RESTRICT, DEFAULT, TEXT and multi-column indexes, composite UNIQUE</td><td>Change tables later, and link tables safely</td></tr>
+  <tr><td>Reuse</td><td>Views, prepared statements (PREPARE / EXECUTE)</td><td>Save a query and run it again</td></tr>
+  <tr><td>Optimizer</td><td>ANALYZE statistics, cost estimates, join ordering, 4 join algorithms, EXPLAIN ANALYZE</td><td>The database picks the fastest way by itself</td></tr>
+  <tr><td>Concurrency</td><td>Sessions, shared / exclusive locks, deadlock detection, multi-threaded server</td><td>Many users at once without mixing up data</td></tr>
+  <tr><td>Studio</td><td>Visual query plans, ER diagram, profiler, index advisor, CSV/JSON import &amp; export, backup &amp; restore, sessions &amp; locks monitor, transaction buttons, error caret</td><td>See and control everything from the browser</td></tr>
+</table>
+
+<div class="box"><b>Backward compatibility.</b> Old databases open without any change. Table files (<code>.tbl</code>) and index
+files (<code>.idx</code>) keep exactly the same format. <code>catalog.dat</code> only gains new optional lines (views, foreign keys,
+statistics). <code>wal.log</code> is created the first time it is needed. Every old test still passes.</div>
+
+<!-- ============================================================ 2 -->
+<h1>2. How to build, run and test</h1>
+<p>Open <b>PowerShell</b> and go to the project folder first:</p>
+<pre>cd C:\Users\Lenovo\OneDrive\Documents\miniDBMS</pre>
+<table>
+  <tr><th style="width:32%">Command</th><th>What it does</th></tr>
+  <tr><td><code>cmd /c .\build.bat</code></td><td>Compiles everything (C++17, CMake + Ninja) and runs all 13 test suites. Must end with <code>100% tests passed</code>. Run it once, and again after changing code.</td></tr>
+  <tr><td><code>cmd /c .\server.bat</code></td><td>Starts MiniDB Studio. Open <b>http://127.0.0.1:8081</b> in the browser. Stop with Ctrl+C.</td></tr>
+  <tr><td><code>cmd /c .\run.bat</code></td><td>The command-line SQL shell (type SQL, end with <code>;</code>, <code>.exit</code> to quit).</td></tr>
+  <tr><td><code>cmd /c .\e2e.bat</code></td><td>Browser test: opens headless Chrome, clicks through the Studio, 72 checks.</td></tr>
+  <tr><td><code>cmd /c .\bench.bat 100000 1000</code></td><td>Benchmark with 100,000 rows: indexes, join algorithms, transactions.</td></tr>
+</table>
+
+<h3>Try it in 2 minutes</h3>
+<ol>
+  <li>Start <code>server.bat</code> and open the page.</li>
+  <li>Choose <b>Examples… → JOIN: create demo tables</b> and click <b>Run Query</b>.</li>
+  <li>Run <code>SELECT * FROM students s JOIN departments d ON s.dept_id = d.dept_id;</code> then click <b>Query plan</b> above the result.</li>
+  <li>Click <b>BEGIN</b>, run <code>DELETE FROM students;</code>, then click <b>ROLLBACK</b>. The rows come back.</li>
+  <li>In the left sidebar click <b>ER diagram</b>, <b>Profiler</b> and <b>Index advisor</b>.</li>
+</ol>
+
+<!-- ============================================================ 3 -->
+<h1>3. Transactions (BEGIN / COMMIT / ROLLBACK)</h1>
+<h2>3.1 The simple idea</h2>
+<p>Think of a bank transfer: take ₹100 from Asha and give ₹100 to Ravi. That is <b>two</b> UPDATE statements. If the
+computer stops after the first one, ₹100 disappears. A <b>transaction</b> groups statements so that either <b>all</b>
+of them happen or <b>none</b> of them do.</p>
+<pre>BEGIN;
+UPDATE acct SET bal = bal - 100 WHERE id = 1;   -- Asha
+UPDATE acct SET bal = bal + 100 WHERE id = 2;   -- Ravi
+COMMIT;                                         -- make both permanent
+-- or ROLLBACK;                                 -- undo both</pre>
+
+<h2>3.2 ACID: the four promises</h2>
+<table>
+  <tr><th style="width:18%">Letter</th><th>Promise</th><th style="width:40%">How MiniDBMS keeps it</th></tr>
+  <tr><td><b>A</b>tomicity</td><td>All or nothing</td><td>Undo images in the write-ahead log (section 4)</td></tr>
+  <tr><td><b>C</b>onsistency</td><td>Rules (PRIMARY KEY, UNIQUE, NOT NULL, FOREIGN KEY) are never broken</td><td>Every statement checks all rules before writing</td></tr>
+  <tr><td><b>I</b>solation</td><td>Other users never see half-done work</td><td>Table locks held until COMMIT (section 10)</td></tr>
+  <tr><td><b>D</b>urability</td><td>After COMMIT the data survives a crash</td><td>The log is forced to disk at COMMIT (section 4)</td></tr>
+</table>
+
+<h2>3.3 Autocommit</h2>
+<p>If you do not type BEGIN, every statement is its own small transaction ("autocommit"). An <code>INSERT</code> of 3 rows where
+the 3rd row is a duplicate inserts nothing. Inside BEGIN … COMMIT, a failing statement is undone; if it had already changed
+data, the whole transaction is rolled back and you are told so.</p>
+
+<div class="box warn"><b>DDL is not allowed inside a transaction.</b> CREATE / DROP / ALTER TABLE, CREATE INDEX and so on are
+refused between BEGIN and COMMIT, with a clear message. They are run on their own, after a checkpoint (see section 18 for why).</div>
+
+<h2>3.4 In the Studio</h2>
+<p>The toolbar has <b>BEGIN</b>, <b>COMMIT</b> and <b>ROLLBACK</b> buttons. While a transaction is open, a yellow
+<b>"Transaction open"</b> badge pulses in the top bar. Each browser tab is its own session, so a transaction in one tab is
+invisible to other tabs until COMMIT.</p>
+
+<!-- ============================================================ 4 -->
+<h1>4. Write-ahead log and crash recovery</h1>
+<h2>4.1 The simple idea</h2>
+<p>Before a cook changes a recipe in the book, they first write in a notebook: <i>"page 12 used to say X, now it says Y"</i>.
+If they are interrupted, the notebook tells them exactly what to finish or what to undo. The <b>write-ahead log (WAL)</b> is that
+notebook. It is the file <code>wal.log</code> in each database folder.</p>
+<div class="box"><b>The WAL rule:</b> a change is written to the log <i>before</i> the changed page is written to the table file.
+So the log always knows more than the data files.</div>
+
+<h2>4.2 What is in the log</h2>
+<p>MiniDBMS uses <b>physical page logging</b>: it logs whole 4 KB pages, not SQL text.</p>
+<table>
+  <tr><th style="width:22%">Record</th><th>Meaning</th></tr>
+  <tr><td>BEGIN</td><td>Transaction <i>n</i> made its first change</td></tr>
+  <tr><td>PAGE_BEFORE</td><td>Copy of a page <i>before</i> the transaction first changed it (used to <b>undo</b>)</td></tr>
+  <tr><td>FILE_SIZE</td><td>How many pages a file had before the transaction made it bigger (undo)</td></tr>
+  <tr><td>PAGE_AFTER</td><td>Copy of the page at commit (used to <b>redo</b>)</td></tr>
+  <tr><td>COMMIT</td><td>The transaction is durable once this record is on disk</td></tr>
+  <tr><td>ABORT</td><td>The transaction was rolled back</td></tr>
+  <tr><td>CHECKPOINT</td><td>First record of a fresh log after a checkpoint</td></tr>
+</table>
+<p>Every record has an <b>LSN</b> (log sequence number), increasing by one.</p>
+
+<h2>4.3 How it fits the old code</h2>
+<pre>  SQL statement
+      │
+  Database ──► Transaction manager (src/txn/transaction.cpp)
+      │              ▲  "page P of file F is about to change"  (hook in the Pager)
+      ▼              │
+   HeapFile / B+ tree ──► Pager (4 KB pages, LRU cache) ──► .tbl / .idx files
+                     │
+                     └──► WAL (src/txn/wal.cpp) ──► wal.log</pre>
+<p>The clever part: the <b>Pager</b> (which reads and writes pages) just tells the transaction manager "this page is about to
+change for the first time". So the heap file and the B+ tree needed <b>no changes</b> and their file formats stayed the same.</p>
+
+<h2>4.4 STEAL and NO-FORCE (two textbook words)</h2>
+<ul>
+  <li><b>STEAL</b>: the buffer cache may write a changed page of an <i>unfinished</i> transaction to disk (for example when the
+      cache is full). That is safe, because its before-image is already in the log, so it can be undone.</li>
+  <li><b>NO-FORCE</b>: at COMMIT, the changed table pages do <i>not</i> have to be written. Only the log is forced to disk. Pages
+      can be written later, because the after-images in the log can redo them.</li>
+</ul>
+<p>This is the same combination real databases use, because it is the fastest.</p>
+
+<h2>4.5 Recovery after a crash (what happens when the database opens)</h2>
+<ol>
+  <li>Read <code>wal.log</code> from the start.</li>
+  <li><b>Redo</b>: for each transaction that has a COMMIT record, write its PAGE_AFTER images into the files.</li>
+  <li><b>Undo</b>: for each transaction with no COMMIT, write back its PAGE_BEFORE images and shrink files to the old size.</li>
+  <li>Flush everything and start a fresh, empty log (a checkpoint).</li>
+</ol>
+<p>Result: committed work is never lost, uncommitted work never remains. The test suite <code>test_txn</code> "crashes"
+the database on purpose (stops it without closing) at different moments and checks this.</p>
+
+<h2>4.6 Checkpoints</h2>
+<p>A <b>checkpoint</b> writes all changed pages to the files and empties the log, so the log does not grow forever and recovery
+stays fast. It happens automatically when the log passes 8 MB, before every DDL statement, when the database closes, and when
+you type <code>CHECKPOINT;</code>. MiniDBMS uses a <b>sharp checkpoint</b> (everything flushed at once), which is simple and
+correct because only one transaction writes at a time.</p>
+
+<h2>4.7 Speed effect (measured)</h2>
+<table>
+  <tr><th>500 single-row INSERTs</th><th>Time per row</th></tr>
+  <tr><td>Autocommit (one log flush per statement)</td><td>0.57 ms</td></tr>
+  <tr><td>Inside one BEGIN … COMMIT</td><td><b>0.010 ms</b> (about 57× faster)</td></tr>
+</table>
+<p>Lesson: group many small writes into one transaction. The import feature (section 14) does exactly this.</p>
+
+<!-- ============================================================ 5 -->
+<h1>5. Advanced SQL</h1>
+<p>The old SELECT could filter, sort and count. A new <b>query executor</b> (<code>src/engine/executor.cpp</code>) works on
+general expressions, so all of the following now work. Examples use a table <code>students(id, name, dept_id, marks)</code>.</p>
+
+<h3>GROUP BY and HAVING: totals per group</h3>
+<pre>SELECT dept_id, COUNT(*), AVG(marks) FROM students
+GROUP BY dept_id HAVING COUNT(*) &gt; 2 ORDER BY 2 DESC;</pre>
+<p><code>GROUP BY</code> makes one result row per department. <code>HAVING</code> filters the groups (WHERE filters rows <i>before</i>
+grouping; HAVING filters groups <i>after</i>). <code>ORDER BY 2</code> means "by the 2nd column".</p>
+
+<h3>DISTINCT, OFFSET, CASE, LIKE, IN</h3>
+<pre>SELECT DISTINCT dept_id FROM students;                    -- no duplicates
+SELECT name FROM students ORDER BY marks DESC LIMIT 5 OFFSET 5;  -- ranks 6 to 10
+SELECT name, CASE WHEN marks &gt;= 85 THEN 'A' ELSE 'B' END FROM students;
+SELECT * FROM students WHERE name LIKE 'A%';              -- starts with A (_ = one char)
+SELECT * FROM students WHERE dept_id IN (10, 20);</pre>
+<p>Functions: <code>UPPER, LOWER, LENGTH, SUBSTR, ABS, ROUND, COALESCE, IFNULL, NULLIF</code>; text joining with <code>||</code>.</p>
+
+<h3>Subqueries: a query inside a query</h3>
+<pre>-- scalar subquery (returns one value)
+SELECT name FROM students WHERE marks &gt; (SELECT AVG(marks) FROM students);
+-- IN subquery
+SELECT name FROM students WHERE dept_id IN (SELECT dept_id FROM departments WHERE dept_name = 'Computer');
+-- correlated EXISTS (the inner query uses the outer row d)
+SELECT dept_name FROM departments d WHERE EXISTS (SELECT 1 FROM students s WHERE s.dept_id = d.dept_id);</pre>
+<p>An uncorrelated subquery is run once and its result is cached for the whole statement. A scalar subquery that returns more than
+one row gives the error "… must return at most one row".</p>
+
+<h3>CTEs: give a sub-result a name (WITH)</h3>
+<pre>WITH good AS (SELECT * FROM students WHERE marks &gt;= 85)
+SELECT name FROM good ORDER BY id;
+
+-- recursive: numbers 1..5, or walking a manager chain
+WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM nums WHERE n &lt; 5)
+SELECT * FROM nums;</pre>
+<p>A recursive CTE starts with the first part (1), then keeps applying the second part to the newest rows until it produces nothing.
+A safety limit (10,000 rounds) stops endless recursion with a clear error.</p>
+
+<h3>Set operations</h3>
+<pre>SELECT id FROM a UNION SELECT id FROM b;       -- in either (duplicates removed)
+SELECT id FROM a UNION ALL SELECT id FROM b;   -- in either (keep duplicates)
+SELECT id FROM a INTERSECT SELECT id FROM b;   -- in both
+SELECT id FROM a EXCEPT SELECT id FROM b;      -- in a but not in b</pre>
+
+<h3>Window functions: rankings without losing rows</h3>
+<pre>SELECT name, dept_id,
+       ROW_NUMBER() OVER (PARTITION BY dept_id ORDER BY marks DESC) AS pos,
+       RANK()       OVER (ORDER BY marks DESC),
+       SUM(marks)   OVER (PARTITION BY dept_id)
+FROM students;</pre>
+<div class="box idea"><b>GROUP BY vs window.</b> GROUP BY squashes each group into <i>one</i> row. A window function keeps
+<i>every</i> row and adds a value computed over its "window" (its partition). <code>PARTITION BY</code> = which rows belong together;
+<code>ORDER BY</code> inside OVER = order inside the window. RANK gives ties the same number and skips (1,1,3);
+DENSE_RANK does not skip (1,1,2); ROW_NUMBER never ties (1,2,3).</div>
+
+<!-- ============================================================ 6 -->
+<h1>6. Schema features: ALTER, foreign keys, indexes</h1>
+<h2>6.1 ALTER TABLE: change a table that already has data</h2>
+<pre>ALTER TABLE emp ADD COLUMN age INT DEFAULT 18;   -- old rows get 18
+ALTER TABLE emp DROP COLUMN age;
+ALTER TABLE emp RENAME COLUMN city TO town;
+ALTER TABLE emp RENAME TO staff;
+ALTER TABLE staff ADD FOREIGN KEY (dept) REFERENCES dept(id);</pre>
+<p><b>How:</b> adding or dropping a column rewrites the table into a new file <code>emp.tbl.new</code> (each row converted), renames
+it over the old file and rebuilds the indexes. Renames only change the catalog (and index file names). ADD FOREIGN KEY first checks that
+every existing row is valid. Dropping a column that is a primary key or used by an index/foreign key is refused.</p>
+
+<h2>6.2 Foreign keys: links between tables</h2>
+<pre>CREATE TABLE dept (id INT PRIMARY KEY, name TEXT);
+CREATE TABLE emp  (id INT PRIMARY KEY, name TEXT,
+                   dept INT REFERENCES dept(id) ON DELETE CASCADE);</pre>
+<p>A <b>foreign key</b> says: every <code>emp.dept</code> must exist in <code>dept.id</code> (or be NULL).</p>
+<table>
+  <tr><th style="width:26%">Action</th><th>Checked</th></tr>
+  <tr><td>INSERT / UPDATE of a child</td><td>The parent key must exist (fast: lookup in the parent's primary key index). Rows inserted in the same statement count, so a table can reference itself.</td></tr>
+  <tr><td>UPDATE of a parent key</td><td>Refused while child rows still use the old value</td></tr>
+  <tr><td>DELETE of a parent, <code>RESTRICT</code> (default)</td><td>Refused if children exist</td></tr>
+  <tr><td><code>ON DELETE CASCADE</code></td><td>Children are deleted too (and their children…)</td></tr>
+  <tr><td><code>ON DELETE SET NULL</code></td><td>Children's column becomes NULL</td></tr>
+  <tr><td>DROP TABLE of a parent</td><td>Refused while another table references it</td></tr>
+</table>
+<p>A DELETE first collects <i>all</i> rows reached through CASCADE / SET NULL (a breadth-first search over the links), then checks RESTRICT
+on the final set, then changes everything at once. Example message: <code>2 rows deleted (5 related rows deleted by ON DELETE CASCADE)</code>.</p>
+
+<h2>6.3 New kinds of indexes</h2>
+<p>The B+ tree stores 64-bit integer keys. Before the upgrade only INT columns could be indexed. Now:</p>
+<ul>
+  <li><b>TEXT, DOUBLE and multi-column indexes</b>: <code>CREATE INDEX ix ON emp (city, age);</code> The key stored in the tree is a
+      64-bit <b>hash</b> (FNV-1a) of the values. Two different values could get the same hash (a "collision"), so every match is
+      <b>re-checked against the real row</b>. Collisions can only cost a little time, never give wrong results.</li>
+  <li>These hashed indexes support <b>equality</b> (<code>city = 'Pune' AND age = 20</code>) and UNIQUE checks, not ranges.
+      Single INT indexes still support ranges (<code>BETWEEN</code>, <code>&lt;</code>, <code>&gt;</code>).</li>
+  <li><b>TEXT PRIMARY KEY / UNIQUE</b> and <b>composite UNIQUE</b> <code>UNIQUE (city, email)</code> now work, using such indexes
+      (named <code>pk_&lt;table&gt;</code> and <code>uq_&lt;table&gt;_&lt;cols&gt;</code>).</li>
+  <li><b>DEFAULT</b> values: <code>city TEXT DEFAULT 'Nanded'</code> is used when INSERT leaves the column out.</li>
+</ul>
+
+<!-- ============================================================ 7 -->
+<h1>7. Prepared statements and views</h1>
+<h2>7.1 Views: a saved query that looks like a table</h2>
+<pre>CREATE VIEW toppers AS SELECT id, name, marks FROM students WHERE marks &gt;= 85;
+SELECT * FROM toppers ORDER BY marks DESC;
+SHOW VIEWS;   DESCRIBE toppers;   DROP VIEW toppers;</pre>
+<p>A view stores only the SELECT text, not data. Each time you use it, the query runs again, so it is always up to date. When
+created, MiniDBMS test-runs the view (EXPLAIN plus a "LIMIT 0" run) so a broken view is refused immediately.</p>
+
+<h2>7.2 Prepared statements: a query with blanks</h2>
+<pre>PREPARE by_dept AS SELECT name FROM students WHERE dept_id = $1;
+EXECUTE by_dept (10);
+EXECUTE by_dept (20);
+DEALLOCATE by_dept;</pre>
+<p><code>$1, $2</code> (or <code>?</code>) are parameters filled in by EXECUTE. Values are inserted as typed literals, never pasted
+as raw text, so they cannot change the meaning of the query (this is how prepared statements prevent <b>SQL injection</b>).</p>
+
+<!-- ============================================================ 8 -->
+<h1>8. The cost-based optimizer</h1>
+<h2>8.1 The simple idea</h2>
+<p>To reach a friend's house you could walk every street (slow but always works) or use a map. A database has the same choice:
+read the whole table (<b>full scan</b>) or use an index. With joins there are even more choices: which table first, and which join method.
+The <b>optimizer</b> estimates the "cost" (work) of each choice and picks the cheapest.</p>
+
+<h2>8.2 Statistics: ANALYZE</h2>
+<pre>ANALYZE;          -- all tables     (or ANALYZE students;)
+SHOW STATS;</pre>
+<pre>+-------+--------+------+----------+-------+--------+--------+
+| table | column | rows | distinct | nulls | min    | max    |
+| emp   | town   |    4 |        1 |     0 | Nanded | Nanded |
+| emp   | dept   |    4 |        2 |     0 |      1 |      3 |</pre>
+<p>For every column it counts distinct values, NULLs, and the minimum and maximum. These are saved in <code>catalog.dat</code>.</p>
+
+<h2>8.3 Selectivity: "what fraction of rows will match?"</h2>
+<table>
+  <tr><th style="width:36%">Condition</th><th>Estimated fraction (assuming values are spread evenly)</th></tr>
+  <tr><td><code>col = value</code></td><td>1 / distinct</td></tr>
+  <tr><td><code>col &lt; value</code>, <code>BETWEEN</code></td><td>(part of the min..max range covered)</td></tr>
+  <tr><td><code>col IS NULL</code></td><td>nulls / rows</td></tr>
+  <tr><td><code>A AND B</code></td><td>sel(A) × sel(B)</td></tr>
+  <tr><td><code>A OR B</code></td><td>sel(A) + sel(B) − sel(A)×sel(B)</td></tr>
+  <tr><td><code>NOT A</code></td><td>1 − sel(A)</td></tr>
+</table>
+<p>Example: 100,000 rows, 500 distinct cities → <code>city = 'Pune'</code> ≈ 100,000 / 500 = 200 rows.</p>
+
+<h2>8.4 The cost model (units of "work")</h2>
+<table>
+  <tr><th>Operation</th><th>Cost</th><th>Why</th></tr>
+  <tr><td>Read a row sequentially (scan)</td><td>1</td><td>Pages are read in order: cheap</td></tr>
+  <tr><td>Read a row through an index</td><td>4</td><td>Random page access: more expensive</td></tr>
+  <tr><td>One index probe</td><td>3</td><td>Walking the B+ tree (height 3)</td></tr>
+  <tr><td>Hash table: insert one row / look up one row</td><td>1.5 / 1</td><td>Memory work</td></tr>
+  <tr><td>Sort n rows</td><td>0.5 · n · log₂ n</td><td>Like any comparison sort</td></tr>
+</table>
+<p><b>Decision rule for one table:</b> index cost = probe + matching rows × 4; scan cost = all rows × 1. The index wins only when few rows
+match. Example: if a condition matches 40% of the table, 0.4 × 4 = 1.6 > 1, so a scan is cheaper, and the optimizer chooses it.</p>
+<div class="box"><b>Without ANALYZE</b> the optimizer keeps the old simple rules ("if there is an index, use it"), so old databases
+behave exactly as before. Statistics are <b>not</b> updated automatically: run ANALYZE again after big changes.</div>
+
+<h2>8.5 Other optimizations</h2>
+<ul>
+  <li><b>Predicate pushdown</b>: in <code>a JOIN b … WHERE a.x = 5</code>, the filter on <code>a</code> is applied while reading
+      <code>a</code>, <i>before</i> the join, so the join handles fewer rows.</li>
+  <li><b>Join ordering</b>: for 3 or more tables, a greedy algorithm starts with the smallest estimated input and each time adds the table
+      that keeps the intermediate result smallest. (Two tables keep the FROM order, so old outputs keep their row order.)</li>
+  <li><b>Algorithm choice</b> for every join (next section).</li>
+</ul>
+
+<h2>8.6 Seeing the plan</h2>
+<pre>EXPLAIN SELECT * FROM emp e JOIN dept d ON e.dept = d.id;
+| scan | FULL TABLE SCAN on emp e                                                 |
+| scan | FULL TABLE SCAN on dept d                                                |
+| join | INNER JOIN dept d: hash join on e.dept = d.id, condition (e.dept = d.id) |
+
+EXPLAIN ANALYZE SELECT ...;     -- also runs it: real rows and time
+| total | 6 rows examined |  4 | 0.124 |</pre>
+<p>In the Studio, the <b>Query plan</b> button shows the same plan as a tree with estimated rows and cost per step (section 13).</p>
+
+<!-- ============================================================ 9 -->
+<h1>9. Join algorithms</h1>
+<p>A join matches rows of two tables, for example each order with its customer. There are four ways to do it; MiniDBMS has all four
+and picks one by cost. You can force one for experiments (the benchmark does), but normally the optimizer decides.</p>
+
+<table>
+  <tr><th style="width:18%">Algorithm</th><th>How it works (simple)</th><th style="width:16%">Work</th><th style="width:24%">Best when</th></tr>
+  <tr><td><b>Nested loop</b></td><td>For every row of A, look at every row of B. Like comparing two lists by checking every pair.</td><td>|A| × |B|</td><td>Tiny tables, or conditions that are not "=" (e.g. <code>a.x &lt; b.y</code>)</td></tr>
+  <tr><td><b>Hash join</b></td><td>Put the smaller table into a hash table keyed by the join column ("build"), then for each row of the other table look up its key ("probe"). Like sorting letters into pigeonholes by house number.</td><td>|A| + |B|</td><td>Big tables joined with "=" and no useful index</td></tr>
+  <tr><td><b>Sort-merge</b></td><td>Sort both tables by the join column, then walk through both lists together like a zip.</td><td>sort A + sort B + |A| + |B|</td><td>Inputs already sorted, or the result must be sorted</td></tr>
+  <tr><td><b>Index nested loop</b></td><td>For every row of A, find the matching rows of B with B's index.</td><td>|A| × index probe</td><td>A is small (after filtering) and B has an index on the join column</td></tr>
+</table>
+
+<h3>Measured (1,000 customers × 20,000 orders)</h3>
+<table>
+  <tr><th>Query</th><th>Nested loop</th><th>Hash</th><th>Sort-merge</th><th>Index NL</th><th>Optimizer chose</th></tr>
+  <tr><td>Selective (customers of one city)</td><td>46.0 ms</td><td>7.0 ms</td><td>25.6 ms</td><td>0.36 ms</td><td><b>index nested loop, 0.19 ms</b></td></tr>
+  <tr><td>Full join (all rows)</td><td>—</td><td>31.6 ms</td><td>53.2 ms</td><td>30.0 ms</td><td>hash join, 38.6 ms</td></tr>
+</table>
+<p>For the selective query the optimizer was about <b>240× faster</b> than the naive nested loop, because it filtered first and then used
+the index. All four algorithms always return the <b>same rows</b>: <code>test_optimizer</code> checks this on random data.</p>
+<div class="box warn"><b>Outer joins</b> (LEFT / RIGHT / FULL) keep the original join code (hash join or nested loop in FROM order),
+because reordering outer joins can change the result.</div>
+
+<!-- ============================================================ 10 -->
+<h1>10. Concurrency: sessions and locks</h1>
+<h2>10.1 The problem</h2>
+<p>The web server now serves many requests at the same time (one thread per connection, up to 16). Two browser tabs might change the
+same table at once. Without control, one could read the other's half-finished changes, or both could overwrite each other.</p>
+
+<h2>10.2 Sessions</h2>
+<p>Each browser tab creates a random id and sends it with every request (header <code>X-MiniDB-Session</code>). The server keeps one
+<b>session</b> per id with its own <b>current database</b> and its own <b>transaction</b>. So <code>USE college</code> in one tab no
+longer changes the other tabs. (<code>src/engine/session.cpp</code>)</p>
+
+<h2>10.3 Locks: shared and exclusive</h2>
+<p>Before a statement runs, it locks the tables it uses:</p>
+<ul>
+  <li><b>S (shared)</b> lock for tables it only reads: many readers at once are fine.</li>
+  <li><b>X (exclusive)</b> lock for tables it changes: nobody else may read or write them.</li>
+</ul>
+<table style="width:60%">
+  <tr><th>Already held → / Requested ↓</th><th>S</th><th>X</th></tr>
+  <tr><td>S</td><td class="yes">OK</td><td class="no">wait</td></tr>
+  <tr><td>X</td><td class="no">wait</td><td class="no">wait</td></tr>
+</table>
+<p>The tables are found automatically from the statement (its <b>footprint</b>), including tables behind views and child tables reached
+through ON DELETE CASCADE. Locks are taken in alphabetical order, which avoids most deadlocks. Waiting requests are served
+first-come first-served (FIFO), and an S lock can be <b>upgraded</b> to X.</p>
+
+<h2>10.4 Strict two-phase locking (strict 2PL)</h2>
+<p>Inside BEGIN … COMMIT, locks are kept until COMMIT or ROLLBACK (not released after each statement). This rule is called
+<b>strict 2PL</b>. It guarantees that the result is the same as if the transactions had run one after another (<b>serializable</b>),
+and that nobody ever reads uncommitted data.</p>
+
+<h2>10.5 One writer per database</h2>
+<p>Every writing statement and every BEGIN also takes an X lock on a special database-wide resource "write transaction". So at most
+one session has a writing transaction per database at a time. Readers of <i>other</i> tables keep working. This keeps the page-level
+undo log simple and correct (two transactions never change the same page). Different databases are fully independent and run in parallel.</p>
+
+<h2>10.6 The latch</h2>
+<p>The old engine code (buffer cache, B+ tree) is not written for threads. So inside one database the actual execution of statements
+happens one at a time, protected by a mutex called a <b>latch</b>. Locks decide <i>who may</i> run (and are held for the whole transaction);
+the latch only protects the in-memory structures for the few milliseconds a statement runs. Waiting for a lock happens <i>outside</i> the
+latch, so a waiting session never blocks others.</p>
+
+<!-- ============================================================ 11 -->
+<h1>11. Deadlocks</h1>
+<p>A <b>deadlock</b> is when two transactions wait for each other forever:</p>
+<pre>Tab 1: BEGIN; UPDATE a ...;   (holds X on a)          then wants b → waits for Tab 2
+Tab 2: BEGIN; UPDATE b ...;   (holds X on b)          then wants a → waits for Tab 1   ⟲ deadlock</pre>
+<p>(In MiniDBMS the single-writer rule already prevents this case for two writers, but it can still happen with readers that upgrade
+locks or with three transactions; the lock manager handles every case.)</p>
+
+<h3>Detection with a wait-for graph</h3>
+<p>The lock manager draws a graph: an arrow T1 → T2 means "T1 waits for a lock that T2 holds". A <b>cycle</b> in this graph is a
+deadlock. Every time a request has to wait, the graph is searched (depth-first search). If waiting would close a cycle, the
+<b>requesting</b> transaction is chosen as the victim, its transaction is rolled back and its locks are released, so the others continue.</p>
+<pre>Deadlock detected: transaction 3 waited for X lock on 'b'; it was chosen as the victim
+(the transaction of session 3 was rolled back)</pre>
+<p>A wait longer than 5 seconds fails with "Lock wait timeout …". The <b>Sessions &amp; locks</b> tool in the Studio shows counts of lock
+waits, deadlocks and timeouts. <code>test_concurrency</code> tests a 3-way deadlock (T1→T2→T3→T1) and concurrent bank transfers in many
+threads, checking that the total money never changes.</p>
+
+<!-- ============================================================ 12 -->
+<h1>12. Why strict 2PL and not MVCC</h1>
+<p><b>MVCC</b> (multi-version concurrency control, used by PostgreSQL and MySQL InnoDB) keeps several <i>versions</i> of each row. A
+reader sees a snapshot from when it started, so <b>readers never wait for writers</b>.</p>
+<table>
+  <tr><th style="width:30%"></th><th>MVCC</th><th>Strict 2PL (MiniDBMS)</th></tr>
+  <tr><td>Readers wait for writers?</td><td>No</td><td>Yes, on the tables being changed</td></tr>
+  <tr><td>Storage format</td><td>Every row needs version info (creator, deleter) → <b>new file format</b></td><td>Unchanged</td></tr>
+  <tr><td>Extra work</td><td>Visibility check on every row read, cleanup of old versions ("vacuum")</td><td>A lock table</td></tr>
+  <tr><td>Correctness</td><td>Snapshot isolation (needs extra rules for full serializability)</td><td>Serializable by design</td></tr>
+</table>
+<p>The upgrade rules said <b>keep existing database files compatible</b> and <b>do not rebuild the engine</b>. MVCC would have
+broken both. Strict 2PL is the classic, provably correct textbook method, fits the existing storage, and is fully tested. MVCC is listed
+as future work.</p>
+<div class="box idea"><b>Viva tip:</b> say "We chose strict two-phase locking with table-level S/X locks and wait-for-graph deadlock
+detection. It gives serializable schedules without changing the file format. The trade-off is that readers of a table wait while
+another transaction is changing that table; MVCC would remove that wait but needs row versions in the heap file."</div>
+
+<!-- ============================================================ 13 -->
+<h1>13. MiniDB Studio: the new tools</h1>
+<p>The look of the Studio is the same (dark theme, green accents). New things were added without moving the old ones.</p>
+
+<h2>13.1 Visual query plan</h2>
+<p>After running a SELECT, click <b>Query plan</b> above the result. Each box is one step (operator). Read it <b>from the bottom up</b>:
+the bottom boxes read tables, each parent uses its children's rows. Each box shows its row count and, when the optimizer
+computed them (joins, or after ANALYZE), the estimated rows, the estimated cost and a bar for its share of the total cost. Full table scans are outlined in yellow so you can spot slow steps.</p>
+<figure><img src="images/studio-plan.png"><figcaption>Query plan view: Project ← Filter ← Table Scan, with row counts</figcaption></figure>
+
+<h2>13.2 ER diagram (schema designer view)</h2>
+<p>Left sidebar → <b>ER diagram</b>. Every table is a box with its columns and types. Labels: <b>PK</b> primary key, <b>FK</b> foreign key,
+<b>UQ</b> unique, <b>IX</b> indexed. Arrows go from a foreign-key column to the column it references; hover an arrow to see
+<code>ON DELETE</code>. You can <b>drag</b> tables to rearrange them. Views are listed below the diagram.</p>
+<figure><img src="images/studio-er.png"><figcaption>ER diagram: staff.dept → dept.id (foreign key), drawn as SVG from the catalog</figcaption></figure>
+
+<h2>13.3 Profiler</h2>
+<p>Lists the last 500 statements run in this database: time, kind, duration (with a bar), rows examined, rows returned, access path or error,
+and the SQL. Click a statement to load it into the editor. The top tiles show the total and average time, the slowest statement, the number
+of full scans and errors.</p>
+
+<h2>13.4 Index advisor</h2>
+<p>Looks at the profiled statements that had to <b>scan a whole table</b>, finds the columns used in their WHERE / JOIN conditions
+(<code>col = value</code>, ranges, join keys), and suggests an index for each such column of a table with at least 50 rows that no index covers
+yet. The most expensive (most rows read) come first. One click on <b>Create index</b> runs the <code>CREATE INDEX</code>.</p>
+<pre>staff.dept   [filter]   1 statement scanned 120 rows of a 120-row table
+CREATE INDEX idx_staff_dept ON staff (dept);          [ Create index ]</pre>
+
+<h2>13.5 Sessions &amp; locks (monitoring)</h2>
+<p>Refreshes every 2 seconds: all sessions (which database, in a transaction or idle, statements run, idle time), all locks of the current
+database (table, S or X, granted or waiting, which session), and counters: lock waits, deadlocks, timeouts, commits, rollbacks, WAL size and
+cache hit ratio.</p>
+
+<h2>13.6 Better error messages</h2>
+<p>For syntax errors the Studio now shows the <b>line and column</b> and the line itself with a red <code>^</code> under the problem, and a
+<b>Show in editor</b> link that puts the cursor there. If only a selection was run, the position is still correct in the editor.</p>
+<pre>Syntax error — nothing was executed
+Syntax error at position 33 near '=': expected expression
+Line 3, column 14                Show in editor
+  3 | WHERE dept = = 3;
+    |              ^</pre>
+
+<h2>13.7 Syntax highlighting</h2>
+<p>All new keywords (BEGIN, COMMIT, GROUP, HAVING, WITH, OVER, PARTITION, CASE, VIEW, ALTER, ANALYZE, PREPARE, REFERENCES, CASCADE …) and
+functions (ROW_NUMBER, RANK, COALESCE, UPPER …) are coloured.</p>
+
+<!-- ============================================================ 14 -->
+<h1>14. Import, export, backup and restore</h1>
+<h2>14.1 Export</h2>
+<p>Studio tools → <b>Import / Export</b>. Choose a table and CSV or JSON and click <b>Download table</b>, or <b>Download last query result</b>
+to save the result of your last SELECT.</p>
+<pre>CSV:   id,name,score
+       1,"Asha, ""A""",2.5          ← commas/quotes inside text are quoted, quotes doubled
+       2,,                          ← empty = NULL (an empty text is written as "")
+JSON:  [ {"id": 1, "name": "Asha, \"A\"", "score": 2.5}, {"id": 2, "name": null, "score": null} ]</pre>
+
+<h2>14.2 Import</h2>
+<ul>
+  <li><b>CSV</b>: the first line must name the columns (any order, case does not matter; missing columns get NULL or their DEFAULT).
+      Quoted fields may contain commas and line breaks. A UTF-8 BOM (from Excel) is ignored.</li>
+  <li><b>JSON</b>: an array of flat objects, <code>[{"id": 1, "name": "Asha"}]</code>.</li>
+  <li>Each value is converted to the column's type; a wrong value gives a clear message such as
+      <code>CSV line 7: 'abc' is not an INT (column id)</code>.</li>
+  <li>All rows are inserted in batches of 500 inside <b>one transaction</b>: if any row fails (duplicate key, foreign key, type…),
+      <b>nothing</b> is imported. If your tab already has a transaction open, the rows become part of it (COMMIT to keep them).</li>
+</ul>
+
+<h2>14.3 Backup</h2>
+<p>Studio tools → <b>Backup &amp; restore</b> → <b>Back up now</b>. The server:</p>
+<ol>
+  <li>waits for the "write transaction" lock, so no transaction is half done;</li>
+  <li>runs a checkpoint, so all committed data is in the table files;</li>
+  <li>copies the database files into <code>data\.backups\&lt;db&gt;-&lt;date&gt;-&lt;time&gt;</code>, first into a hidden
+      <code>.partial</code> folder that is renamed only when complete (so a half-copied backup never appears).</li>
+</ol>
+<p>Readers can keep working during a backup: it is an <b>online backup</b>.</p>
+
+<h2>14.4 Restore</h2>
+<p>Choose a backup, type a <b>new</b> database name and click <b>Restore as</b>. The backup is copied into a new database folder. A restore
+never overwrites an existing database, so it cannot destroy data by mistake. Then <code>USE newname;</code> or pick it in the database list.</p>
+
+<!-- ============================================================ 15 -->
+<h1>15. Testing</h1>
+<p>Every feature was added one at a time, and all tests were run after each step. The tests use a small home-made test framework and run
+with CTest (<code>build.bat</code> runs them all).</p>
+<table>
+  <tr><th style="width:20%">Suite</th><th style="width:10%">Cases</th><th>What it checks</th></tr>
+  <tr><td>test_storage</td><td>6</td><td>Values, row encoding, pager, heap file; 20,000 random operations vs. a reference model</td></tr>
+  <tr><td>test_btree</td><td>7</td><td>B+ tree splits, merges, duplicates, ranges; randomized against <code>std::set</code></td></tr>
+  <tr><td>test_parser</td><td>9</td><td>Every statement type, precedence, error messages</td></tr>
+  <tr><td>test_engine</td><td>10</td><td>CRUD, NULL logic, constraints, index vs. scan (randomized), persistence</td></tr>
+  <tr><td>test_workspace</td><td>16</td><td>Multiple databases, isolation, locks between programs</td></tr>
+  <tr><td>test_join</td><td>18</td><td>All join types, aliases, errors, hash vs. nested loop</td></tr>
+  <tr><td><b>test_txn</b></td><td>13</td><td>COMMIT / ROLLBACK, WAL, simulated crashes (committed survives, uncommitted undone), checkpoints</td></tr>
+  <tr><td><b>test_sql</b></td><td>15</td><td>GROUP BY, subqueries, CTEs, windows, set operations, views, prepared statements; randomized checks</td></tr>
+  <tr><td><b>test_schema</b></td><td>9</td><td>TEXT/composite indexes, foreign keys and cascades, ALTER, ANALYZE; randomized cascade test</td></tr>
+  <tr><td><b>test_optimizer</b></td><td>4</td><td>All 4 join algorithms give identical results; pushdown; join order; statistics-based choice</td></tr>
+  <tr><td><b>test_concurrency</b></td><td>9</td><td>Lock compatibility, upgrades, 3-way deadlock, isolation, timeouts, parallel databases, concurrent bank transfers</td></tr>
+  <tr><td><b>test_studio</b></td><td>6</td><td>CSV/JSON export and import (quotes, NULLs, errors, randomized round trip), index advisor, backup and restore</td></tr>
+  <tr><td>test_server</td><td>13</td><td>HTTP/JSON, security checks, all API endpoints incl. the new Studio ones</td></tr>
+  <tr><td>browser e2e</td><td>72 checks</td><td>Headless Chrome clicks through the Studio: results, errors, history, databases, plan view, ER diagram, profiler, advisor, BEGIN/ROLLBACK, backup, error caret, phone layout</td></tr>
+</table>
+<p><b>Unit tests</b> test one part alone (lock manager, CSV parser). <b>Integration tests</b> run real SQL through the whole engine or the
+web API. <b>Randomized tests</b> generate thousands of random operations and compare with a simple reference (for example
+<code>std::set</code>, or the same query computed another way), which finds bugs nobody thought of.</p>
+
+<!-- ============================================================ 16 -->
+<h1>16. Benchmark results</h1>
+<p>Run <code>bench.bat 100000 1000</code>. Measured on this laptop (times vary a little between runs):</p>
+<table>
+  <tr><th>Operation (100,000 rows)</th><th>Avg time</th><th>Rows read</th></tr>
+  <tr><td>Point lookup with B+ tree (<code>id = k</code>)</td><td>0.060 ms</td><td>1</td></tr>
+  <tr><td>Same lookup with a full scan</td><td>52.4 ms</td><td>100,000</td></tr>
+  <tr><td>Range COUNT of 1000 keys with index / with scan</td><td>3.5 ms / 45.7 ms</td><td>1,000 / 100,000</td></tr>
+  <tr><td>CREATE INDEX on 100,000 rows</td><td>756 ms</td><td>—</td></tr>
+  <tr><td>UPDATE one row by key</td><td>1.6 ms</td><td>1</td></tr>
+  <tr><td>INSERT, autocommit / inside one transaction</td><td>0.57 ms / 0.010 ms per row</td><td>—</td></tr>
+  <tr><td>UPDATE 1000 rows then ROLLBACK</td><td>117 ms</td><td>1,000</td></tr>
+</table>
+<p>The index made point lookups about <b>875× faster</b> than a full scan. Join results are in section 9. The program also checks that
+every variant returned the correct answer ("Correctness checks: PASSED") and writes <code>benchmark_results\bench_results.csv</code> for charts.</p>
+
+<!-- ============================================================ 17 -->
+<h1>17. Source-code map of the new files</h1>
+<table>
+  <tr><th style="width:34%">File</th><th>What is inside</th></tr>
+  <tr><td><code>src/txn/wal.h/.cpp</code></td><td>Log records, the append-only <code>wal.log</code>, flush and sync</td></tr>
+  <tr><td><code>src/txn/transaction.h/.cpp</code></td><td>BEGIN / COMMIT / ROLLBACK, page hooks, recovery, checkpoints</td></tr>
+  <tr><td><code>src/txn/lock_manager.h/.cpp</code></td><td>S/X locks, wait queues, upgrades, wait-for graph, deadlocks, timeouts</td></tr>
+  <tr><td><code>src/engine/executor.h/.cpp</code></td><td>The new SELECT engine: expressions, GROUP BY, subqueries, CTEs, windows, set operations, plan tree</td></tr>
+  <tr><td><code>src/engine/executor_join.cpp</code></td><td>Cost-based inner joins: pushdown, join order, the 4 algorithms</td></tr>
+  <tr><td><code>src/engine/optimizer.h/.cpp</code></td><td>Statistics use, selectivity, row estimates, cost constants</td></tr>
+  <tr><td><code>src/engine/schema_ops.cpp</code></td><td>CREATE/DROP TABLE and INDEX, ALTER TABLE, ANALYZE, SHOW STATS</td></tr>
+  <tr><td><code>src/engine/session.h/.cpp</code></td><td>Sessions, SessionManager, statement footprints, locking, backup and restore</td></tr>
+  <tr><td><code>src/engine/advisor.h/.cpp</code></td><td>Index advisor</td></tr>
+  <tr><td><code>src/engine/data_io.h/.cpp</code></td><td>CSV / JSON export and import</td></tr>
+  <tr><td><code>src/server/web_api.cpp</code></td><td>New endpoints: /api/er, /profile, /recommendations, /sessions, /export, /import, /backup, /backups, /restore</td></tr>
+  <tr><td><code>web/app.js, index.html, style.css</code></td><td>Plan view, tools, transaction buttons, error caret, sessions</td></tr>
+  <tr><td><code>docs/UPGRADE_PLAN.md</code></td><td>Analysis, plan, design decisions and limitations</td></tr>
+</table>
+<p>Changed (not replaced) existing files include <code>database.cpp</code> (DML, constraints, foreign keys), <code>planner.cpp</code>
+(hashed indexes), <code>parser.cpp</code> / <code>ast.h</code> (new SQL), <code>pager.cpp</code> (WAL hook), <code>catalog.cpp</code>
+(views, FKs, statistics) and <code>http.cpp</code> (threads).</p>
+
+<!-- ============================================================ 18 -->
+<h1>18. Design decisions and limitations</h1>
+<table>
+  <tr><th style="width:30%">Decision</th><th>Why / trade-off</th></tr>
+  <tr><td>Physical page logging (whole pages)</td><td>Works for heap files and B+ trees without changing their code. Costs more log space than logging rows.</td></tr>
+  <tr><td>DDL outside transactions, after a checkpoint</td><td>The log never refers to a file that DDL dropped or recreated. You cannot roll back a CREATE TABLE.</td></tr>
+  <tr><td>ALTER rewrites via <code>.tbl.new</code> + rename</td><td>Safe against errors. Not fully crash-atomic: a crash in the middle can leave the new file beside the old one (old data still intact).</td></tr>
+  <tr><td>Strict 2PL, table-level locks, one writer per database</td><td>Serializable and simple, file format unchanged. Readers of a changed table wait; writers are serialized. (MVCC: future work.)</td></tr>
+  <tr><td>Hashed keys for TEXT / composite indexes</td><td>Reuses the int64 B+ tree; collisions are re-checked. Equality only, no ranges.</td></tr>
+  <tr><td>Cost model + old rules without statistics</td><td>Old databases behave the same. Statistics must be refreshed with ANALYZE.</td></tr>
+  <tr><td>Two-table joins keep FROM order</td><td>Old outputs keep the same row order. 3+ tables are reordered.</td></tr>
+  <tr><td>Prepared statements stored per database</td><td>Simple; a name is shared by all sessions on that database until DEALLOCATE or restart.</td></tr>
+  <tr><td>Index advisor is a heuristic</td><td>Fast and understandable; suggests single-column indexes only, not "what-if" costing.</td></tr>
+  <tr><td>Restore always to a new database</td><td>Can never overwrite data by mistake.</td></tr>
+</table>
+<h3>Future work</h3>
+<ul>
+  <li>MVCC / snapshot isolation and row-level locks (more parallel writers)</li>
+  <li>Range scans on TEXT and composite indexes (order-preserving keys)</li>
+  <li>Automatic statistics refresh, histograms for uneven data</li>
+  <li>Crash-atomic ALTER TABLE (log the DDL)</li>
+</ul>
+
+<!-- ============================================================ 19 -->
+<h1>19. Viva questions and answers</h1>
+<dl class="qa">
+  <div><dt>1. What is a transaction? What does ACID mean?</dt><dd>A group of statements that succeed or fail together. Atomicity (all or nothing), Consistency (rules kept), Isolation (no half-done work visible), Durability (committed data survives crashes).</dd></div>
+  <div><dt>2. What is a write-ahead log?</dt><dd>A log file where every change is recorded before the data file is changed. After a crash it is used to redo committed work and undo uncommitted work.</dd></div>
+  <div><dt>3. What do STEAL and NO-FORCE mean?</dt><dd>STEAL: uncommitted pages may be written to disk (undo is possible from before-images). NO-FORCE: at commit only the log must be on disk, not the pages (redo is possible from after-images).</dd></div>
+  <div><dt>4. Describe your recovery algorithm.</dt><dd>Read the log; redo the after-images of committed transactions; undo the before-images of the others (and restore file sizes); then checkpoint.</dd></div>
+  <div><dt>5. What is a checkpoint and why is it needed?</dt><dd>It flushes all dirty pages and truncates the log, so the log stays small and recovery is fast. Ours is a sharp checkpoint, done automatically above 8 MB, before DDL and on close.</dd></div>
+  <div><dt>6. Difference between WHERE and HAVING?</dt><dd>WHERE filters rows before grouping; HAVING filters groups after GROUP BY, so it can use aggregates like COUNT(*).</dd></div>
+  <div><dt>7. What is a correlated subquery?</dt><dd>A subquery that uses a column of the outer query, so it is evaluated per outer row (e.g. EXISTS with <code>s.dept_id = d.dept_id</code>). Uncorrelated ones run once and are cached.</dd></div>
+  <div><dt>8. What is a CTE? A recursive CTE?</dt><dd>A named temporary result defined with WITH. A recursive CTE repeats its second part on the newest rows until no new rows appear, e.g. to walk a hierarchy.</dd></div>
+  <div><dt>9. RANK vs DENSE_RANK vs ROW_NUMBER?</dt><dd>For ties: RANK 1,1,3; DENSE_RANK 1,1,2; ROW_NUMBER 1,2,3. Window functions keep all rows, unlike GROUP BY.</dd></div>
+  <div><dt>10. What does ON DELETE CASCADE do?</dt><dd>Deleting a parent row also deletes the child rows that reference it. SET NULL sets the child column to NULL; RESTRICT refuses the delete.</dd></div>
+  <div><dt>11. How do you index a TEXT column with an integer B+ tree?</dt><dd>Store a 64-bit FNV-1a hash of the value as the key and re-check the real value on every match, so collisions cannot give wrong results. Supports equality, not ranges.</dd></div>
+  <div><dt>12. What is selectivity? How is it estimated?</dt><dd>The fraction of rows a condition keeps. With ANALYZE statistics: 1/distinct for "=", the covered part of min..max for ranges, products for AND, assuming uniform distribution and independence.</dd></div>
+  <div><dt>13. When is a full scan better than an index?</dt><dd>When many rows match: an index read is random (cost 4 per row) while a scan is sequential (cost 1). If more than about a quarter of the rows match, the scan is cheaper.</dd></div>
+  <div><dt>14. Explain hash join.</dt><dd>Build a hash table on the smaller input's join key, then probe it with each row of the other input. Linear time; needs an equality condition.</dd></div>
+  <div><dt>15. When is index nested loop join best?</dt><dd>When the outer input is small (e.g. after a filter) and the inner table has an index on the join column: only a few index probes are needed. In our benchmark it was 0.19 ms vs 46 ms for nested loop.</dd></div>
+  <div><dt>16. What is predicate pushdown?</dt><dd>Applying a filter on one table while reading it, before the join, so fewer rows enter the join.</dd></div>
+  <div><dt>17. What are shared and exclusive locks?</dt><dd>S for reading (compatible with other S), X for writing (compatible with nothing).</dd></div>
+  <div><dt>18. What is strict two-phase locking?</dt><dd>A transaction only acquires locks while it runs and releases all of them at commit/rollback. It guarantees serializable schedules and no dirty reads.</dd></div>
+  <div><dt>19. How do you detect deadlocks?</dt><dd>With a wait-for graph (T1 → T2 if T1 waits for T2). A cycle is a deadlock; the requesting transaction is the victim and is rolled back. Long waits also time out after 5 s.</dd></div>
+  <div><dt>20. Why not MVCC?</dt><dd>MVCC needs version information in every row, so a new heap file format and garbage collection. The project had to keep old files compatible. Strict 2PL gives serializability with no format change; its cost is that readers wait for writers on the same table.</dd></div>
+  <div><dt>21. What is the difference between a lock and a latch?</dt><dd>A lock protects data logically for the whole transaction (and can deadlock, so it is detected). A latch is a short mutex protecting in-memory structures while one statement runs.</dd></div>
+  <div><dt>22. How is a backup consistent while the server runs?</dt><dd>It takes the write-transaction lock (no transaction half done), checkpoints, then copies the files into a hidden folder that is renamed when complete.</dd></div>
+  <div><dt>23. How do prepared statements stop SQL injection?</dt><dd>Parameters are bound as typed values, not pasted into the SQL text, so a value can never change the query's structure.</dd></div>
+  <div><dt>24. How did you make sure nothing old broke?</dt><dd>One feature at a time; after each, all old and new test suites (135 cases, ~69,000 checks) and the 72-check browser test were run; old database files keep their format.</dd></div>
+</dl>
+
+<!-- ============================================================ 20 -->
+<h1>20. One-page summary</h1>
+<div class="two">
+<div>
+<h3>Engine</h3>
+<ul>
+  <li><b>Transactions</b>: BEGIN / COMMIT / ROLLBACK, autocommit</li>
+  <li><b>WAL</b>: page before/after images, STEAL + NO-FORCE, redo/undo recovery, sharp checkpoints</li>
+  <li><b>SQL</b>: GROUP BY/HAVING, DISTINCT, OFFSET, CASE, LIKE, IN, subqueries, EXISTS, CTEs + recursive, UNION/INTERSECT/EXCEPT, window functions, views, prepared statements</li>
+  <li><b>Schema</b>: ALTER TABLE, foreign keys (CASCADE / SET NULL / RESTRICT), DEFAULT, TEXT and composite indexes</li>
+  <li><b>Optimizer</b>: ANALYZE, selectivity, cost model, pushdown, join order, 4 join algorithms, EXPLAIN ANALYZE</li>
+  <li><b>Concurrency</b>: sessions, S/X locks, strict 2PL, wait-for-graph deadlock detection, timeouts, multi-threaded server</li>
+</ul>
+</div>
+<div>
+<h3>Studio</h3>
+<ul>
+  <li>Query plan tree with estimates</li>
+  <li>ER diagram (drag tables)</li>
+  <li>Profiler of recent statements</li>
+  <li>Index advisor with one-click create</li>
+  <li>CSV / JSON import and export</li>
+  <li>Online backup, restore to a new database</li>
+  <li>Sessions &amp; locks monitor</li>
+  <li>BEGIN / COMMIT / ROLLBACK buttons</li>
+  <li>Error line, column and caret</li>
+</ul>
+<h3>Quality</h3>
+<ul>
+  <li>13 C++ suites, 135 cases, ~69,000 checks</li>
+  <li>72-check browser test</li>
+  <li>Old files compatible, no warnings</li>
+</ul>
+</div>
+</div>
+<div class="box"><b>Commands:</b> <code>cmd /c .\build.bat</code> (build + test) · <code>cmd /c .\server.bat</code> (Studio at
+http://127.0.0.1:8081) · <code>cmd /c .\run.bat</code> (shell) · <code>cmd /c .\e2e.bat</code> (browser test) ·
+<code>cmd /c .\bench.bat 100000 1000</code> (benchmark)</div>
+
+</body>
+</html>

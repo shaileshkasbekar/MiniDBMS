@@ -21,6 +21,9 @@
     <div class="conn" id="conn" data-state="pending">
       <span class="dot"></span><span id="connText">Connecting…</span>
     </div>
+    <div class="txn-state" id="txnState" hidden title="This tab has an open transaction: its changes are visible only here until COMMIT">
+      <span class="dot"></span>Transaction open
+    </div>
     <div class="datadir" id="dataDir" title="Data directory"></div>
   </header>
 
@@ -41,6 +44,17 @@
         </div>
         <div id="schemaBody"></div>
       </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Studio tools</h2></div>
+        <div class="tools-grid">
+          <button class="tool-btn" data-tool="er"><span class="tool-icon">&#x25A6;</span>ER diagram</button>
+          <button class="tool-btn" data-tool="profile"><span class="tool-icon">&#x23F1;</span>Profiler</button>
+          <button class="tool-btn" data-tool="advisor"><span class="tool-icon">&#x2728;</span>Index advisor</button>
+          <button class="tool-btn" data-tool="io"><span class="tool-icon">&#x21C5;</span>Import / Export</button>
+          <button class="tool-btn" data-tool="backup"><span class="tool-icon">&#x26C1;</span>Backup &amp; restore</button>
+          <button class="tool-btn" data-tool="monitor"><span class="tool-icon">&#x25C9;</span>Sessions &amp; locks</button>
+        </div>
+      </section>
     </aside>
 
     <!-- Centre: editor and results -->
@@ -50,8 +64,13 @@
           <button class="btn primary" id="runBtn" title="Run (Ctrl+Enter)">
             <span class="run-icon" aria-hidden="true">&#9654;</span><span id="runLabel">Run Query</span>
           </button>
-          <span class="hint">Ctrl+Enter to run &middot; runs only the selection if text is selected</span>
+          <span class="hint">Ctrl+Enter to run &middot; selection only if selected</span>
           <span class="spacer"></span>
+          <div class="txn-btns" role="group" aria-label="Transaction">
+            <button class="btn small" id="beginBtn" title="Start a transaction in this tab">BEGIN</button>
+            <button class="btn small" id="commitBtn" title="Keep the changes of the open transaction" disabled>COMMIT</button>
+            <button class="btn small danger" id="rollbackBtn" title="Undo the changes of the open transaction" disabled>ROLLBACK</button>
+          </div>
           <select id="examples" aria-label="Example queries">
             <option value="">Examples…</option>
           </select>
@@ -76,6 +95,10 @@
 
       <section class="card results-card">
         <div class="result-tabs" id="resultTabs" role="tablist"></div>
+        <div class="view-switch" id="viewSwitch" hidden>
+          <button class="view-btn active" data-view="grid">Results</button>
+          <button class="view-btn" data-view="plan">Query plan</button>
+        </div>
         <div class="error-box" id="errorBox" role="alert" hidden></div>
         <div class="result-body" id="resultBody">
           <div class="empty">Run a query to see results here.</div>
@@ -100,6 +123,18 @@
         <ul class="history" id="history"></ul>
       </section>
     </aside>
+  </div>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <h2 id="modalTitle"></h2>
+        <span class="spacer"></span>
+        <button class="icon-btn" id="modalRefresh" title="Refresh" aria-label="Refresh">&#x21bb;</button>
+        <button class="icon-btn" id="modalClose" title="Close (Esc)" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
   </div>
 
   <script src="/app.js"></script>

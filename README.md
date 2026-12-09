@@ -85,7 +85,19 @@ A dark dashboard in the browser, backed by the same C++ engine:
 * Database statistics: tables, rows, indexes, size on disk, queries run and
   failed, buffer-cache hit ratio, disk page reads and writes, uptime
 * Query history (stored in the browser): click to load, double-click to re-run
-* Clear error messages: which statement failed, and whether earlier statements ran
+* Clear error messages: which statement failed, whether earlier statements ran,
+  and for syntax errors the line, column and a caret (^) under the problem
+* **Query plan** view: the operator tree of every SELECT with the optimizer's
+  estimated rows and cost (EXPLAIN ANALYZE adds real rows and times)
+* **Transaction buttons** BEGIN / COMMIT / ROLLBACK with a "Transaction open"
+  indicator. Every browser tab is its own session with its own transaction.
+* **Studio tools** (left sidebar):
+  * *ER diagram*: tables, columns, keys and foreign-key arrows (drag to rearrange)
+  * *Profiler*: recent statements with time, rows examined/returned and access path
+  * *Index advisor*: suggested indexes from the profiled queries, created with one click
+  * *Import / Export*: CSV or JSON, a whole table or the last query result
+  * *Backup & restore*: online backup of the current database, restore as a new database
+  * *Sessions & locks*: live sessions, held/waiting locks, deadlocks, commits, WAL size
 
 ### How it is connected to the engine
 
@@ -98,7 +110,7 @@ A dark dashboard in the browser, backed by the same C++ engine:
    json.cpp     JSON encoding + request parsing
    web_api.cpp  /api/query → parseSql() + Database::executeStatement()
       ▼
- minidb_core  (unchanged engine: parser, planner, heap files, B+ trees)
+ minidb_core  (engine: parser, optimizer, executor, WAL, locks, heap files, B+ trees)
 ```
 
 | Endpoint | Purpose |
@@ -106,7 +118,19 @@ A dark dashboard in the browser, backed by the same C++ engine:
 | `POST /api/query` `{"sql": "..."}` | Runs one or more statements and returns columns, rows, time, rows examined and access path for each |
 | `GET /api/tables` | Tables with column and row counts |
 | `GET /api/schema?table=t` | Columns (type, nullable, key) and indexes (entries, height) |
-| `GET /api/stats` | Database and I/O statistics |
+| `GET /api/stats` | Database, I/O, WAL and transaction statistics |
+| `GET /api/databases` | Databases and the session's current one |
+| `GET /api/er` | Tables, columns, foreign keys, indexes and views (ER diagram) |
+| `GET /api/profile` | Recently executed statements with timings (profiler) |
+| `GET /api/recommendations` | Index suggestions |
+| `GET /api/sessions` | Sessions, locks and lock statistics |
+| `GET /api/backups` | Available backups |
+| `POST /api/export` `{"table" or "sql", "format"}` | CSV / JSON text of a table or a SELECT |
+| `POST /api/import` `{"table", "format", "data"}` | Inserts CSV / JSON rows in one transaction |
+| `POST /api/backup`, `POST /api/restore` `{"backup", "target"}` | Backup / restore |
+
+Each browser tab sends a random `X-MiniDB-Session` id, so every tab has its own
+current database and transaction (see `src/engine/session.h`).
 
 **Security measures for the local interface**
 - The server listens on `127.0.0.1` only, so other computers cannot connect.
@@ -121,8 +145,10 @@ A dark dashboard in the browser, backed by the same C++ engine:
 - Database values are put into the page as text, never as HTML.
 
 Server options: `minidb_server --data DIR --port N --web DIR --max-rows N --open`.
-The server handles one request at a time, like the single-threaded engine.
-Stop it with Ctrl+C. Every statement is already saved to disk.
+The server is multi-threaded (one thread per connection, up to 16). Table
+locks keep sessions isolated; inside one database the engine runs one
+statement at a time. Stop it with Ctrl+C. Every committed statement is already
+saved to disk (write-ahead log).
 
 ---
 
@@ -157,6 +183,42 @@ DELETE FROM t [WHERE condition];
 
 EXPLAIN SELECT ...;      -- shows whether an index or a full scan is used
 SHOW TABLES;  SHOW INDEXES;  DESCRIBE t;
+```
+
+**Advanced SQL (upgrade)**
+
+```sql
+-- transactions (write-ahead log, crash recovery)
+BEGIN;  UPDATE acct SET bal = bal - 10 WHERE id = 1;  COMMIT;   -- or ROLLBACK;
+CHECKPOINT;
+
+-- constraints and schema changes
+CREATE TABLE emp (id INT PRIMARY KEY, email TEXT UNIQUE, city TEXT DEFAULT 'Nanded',
+                  dept INT REFERENCES dept(id) ON DELETE CASCADE,   -- or SET NULL / RESTRICT
+                  UNIQUE (city, email));
+CREATE INDEX ix_city_age ON emp (city, age);          -- TEXT and multi-column indexes
+ALTER TABLE emp ADD COLUMN age INT DEFAULT 18;   ALTER TABLE emp DROP COLUMN age;
+ALTER TABLE emp RENAME COLUMN city TO town;      ALTER TABLE emp RENAME TO staff;
+ALTER TABLE staff ADD FOREIGN KEY (dept) REFERENCES dept(id);
+
+-- queries
+SELECT dept, COUNT(*), AVG(sal) FROM emp WHERE sal > 0 GROUP BY dept HAVING COUNT(*) > 2
+       ORDER BY 2 DESC LIMIT 5 OFFSET 0;
+SELECT DISTINCT city FROM emp;   SELECT CASE WHEN sal > 5 THEN 'hi' ELSE 'lo' END FROM emp;
+SELECT * FROM emp WHERE name LIKE 'A%' AND dept IN (SELECT id FROM dept WHERE floor = 2);
+SELECT * FROM dept d WHERE EXISTS (SELECT 1 FROM emp e WHERE e.dept = d.id);
+WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 10) SELECT * FROM n;
+SELECT name, RANK() OVER (PARTITION BY dept ORDER BY sal DESC) FROM emp;
+SELECT id FROM a UNION [ALL] SELECT id FROM b;   -- also INTERSECT, EXCEPT
+CREATE VIEW rich AS SELECT * FROM emp WHERE sal > 100;   DROP VIEW rich;   SHOW VIEWS;
+
+-- prepared statements
+PREPARE by_dept AS SELECT * FROM emp WHERE dept = $1;   EXECUTE by_dept (3);   DEALLOCATE by_dept;
+
+-- optimizer
+ANALYZE;  SHOW STATS;        -- statistics for the cost-based optimizer
+EXPLAIN SELECT ...;          -- access paths, join order and the chosen join algorithm
+EXPLAIN ANALYZE SELECT ...;  -- runs it and shows real rows and times per operator
 ```
 
 Conditions support `= != <> < <= > >=`, `AND OR NOT`, `BETWEEN a AND b`,
@@ -265,6 +327,16 @@ for charts. Range scans gain less than point lookups because the index is
 *non-clustered*: rows inserted in random order sit on different heap pages, so
 1000 keys touch about 150 pages (see the "Disk pg/op" column).
 
+### Join algorithms and transactions (1,000 customers × 20,000 orders)
+
+| Query | Nested loop | Hash join | Sort-merge | Index nested loop | Optimizer's choice |
+|-------|-------------|-----------|------------|-------------------|--------------------|
+| Selective join (one city) | 46.0 ms | 7.0 ms | 25.6 ms | 0.36 ms | **index nested loop, 0.19 ms** |
+| Full join (all rows) | — | 31.6 ms | 53.2 ms | 30.0 ms | hash join, 38.6 ms |
+
+500 single-row INSERTs: 0.57 ms each in autocommit (one log flush per
+statement) vs. 0.010 ms each inside one explicit transaction.
+
 ---
 
 ## 6. Testing
@@ -281,9 +353,17 @@ for charts. Range scans gain less than point lookups because the index is
 | `test_workspace` | CREATE/USE/SHOW/DROP DATABASE, isolation between databases, USE inside scripts, persistence, dropping the current database, refusal while another program uses it |
 | `test_join` | INNER, LEFT, RIGHT, FULL OUTER, CROSS and self joins; NULLs for unmatched rows; aliases and qualified names; ambiguous and duplicate column names; multiple joins; JOIN with WHERE, ORDER BY, LIMIT and aggregates; empty tables; error messages; EXPLAIN; hash join vs. nested loop on random data |
 | `test_server` | JSON escaping and parsing, HTTP parsing and limits, token / Host / Origin / method / content-type checks, static-file whitelist, real SQL through the API (results, truncation, syntax and execution errors), tables/schema/stats |
-| `tests/e2e/browser_e2e.mjs` | Headless Chrome via the DevTools Protocol: types SQL, clicks Run, and checks the displayed rows. Also checks highlighting and its alignment, result tabs, metrics, sidebar and schema, Ctrl+Enter, error messages, history, statistics, phone-width layout, and that there are no JS/CSP errors. Finally reads the data back with `minidb.exe` |
+| `test_txn` | WAL, COMMIT/ROLLBACK, crash recovery (committed data survives, uncommitted is undone), checkpoints |
+| `test_sql` | Expressions, GROUP BY/HAVING, subqueries, CTEs, window functions, set operations, views, prepared statements, randomized checks against reference results |
+| `test_schema` | TEXT/composite indexes, foreign keys with CASCADE/SET NULL/RESTRICT, ALTER TABLE, ANALYZE, randomized cascades |
+| `test_optimizer` | All join algorithms give identical results, predicate pushdown, join ordering, index nested loop, statistics-based scan vs. index choice |
+| `test_concurrency` | Lock compatibility, upgrades, 3-way deadlock detection, isolation between sessions, timeouts, multiple databases in parallel, concurrent bank transfers keep the total |
+| `test_studio` | CSV/JSON export and import (quotes, NULLs, errors, randomized round trip), index advisor, backup and restore |
+| `tests/e2e/browser_e2e.mjs` | Headless Chrome via the DevTools Protocol: types SQL, clicks Run, and checks the displayed rows. Also checks highlighting and its alignment, result tabs, metrics, sidebar and schema, Ctrl+Enter, error messages, history, statistics, phone-width layout, per-tab sessions, the Studio tools (plan view, ER diagram, profiler, advisor, transaction buttons, backup, error caret), and that there are no JS/CSP errors. Finally reads the data back with `minidb.exe` |
 
 See [CHECKLIST.md](CHECKLIST.md) for the feature status and known limitations.
 
 **Project guide and study plan (PDF):** [docs/MiniDBMS_Project_Guide.pdf](docs/MiniDBMS_Project_Guide.pdf).
+
+**Advanced features guide (PDF):** [docs/MiniDBMS_Advanced_Features_Guide.pdf](docs/MiniDBMS_Advanced_Features_Guide.pdf): transactions, WAL, optimizer, joins, concurrency and the new Studio tools, explained simply (rebuild with `docs\build_advanced_guide.bat`).
 To regenerate it after editing `docs/guide/guide.html`, run `docs\build_guide.bat`.

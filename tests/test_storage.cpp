@@ -29,8 +29,14 @@ TEST(value_compare_and_display) {
 }
 
 TEST(record_roundtrip_with_nulls) {
-    std::vector<Column> cols = {{"id", DataType::Int}, {"name", DataType::Text}, {"score", DataType::Double},
-                                {"note", DataType::Text}};
+    auto col = [](const char* name, DataType type) {
+        Column c;
+        c.name = name;
+        c.type = type;
+        return c;
+    };
+    std::vector<Column> cols = {col("id", DataType::Int), col("name", DataType::Text), col("score", DataType::Double),
+                                col("note", DataType::Text)};
     Row row = {Value::Int(-7), Value::Text("Alice"), Value::Double(91.25), Value::Null()};
     std::string bytes = serializeRow(row, cols);
     Row back = deserializeRow(bytes.data(), bytes.size(), cols);

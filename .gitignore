@@ -3,3 +3,11 @@ data/
 bench_data/
 benchmark_results/
 *.tmp
+
+# LaTeX build files
+docs/report/*.aux
+docs/report/*.log
+docs/report/*.toc
+docs/report/*.lof
+docs/report/*.lot
+docs/report/*.out

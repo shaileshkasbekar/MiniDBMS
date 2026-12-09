@@ -175,7 +175,7 @@ TEST(parse_errors_are_reported) {
     CHECK_THROWS_MSG(parseSql("SELECT * FROM t LIMIT -1"), "LIMIT");
     // "FROM t extra" is now a table alias (standard SQL); more words after it are still an error.
     CHECK_THROWS_MSG(parseSql("SELECT * FROM t extra junk"), "';' or end of statement");
-    CHECK_THROWS_MSG(parseSql("SELECT 99999999999999999999 FROM t"), "expected column name");
+    CHECK_THROWS_MSG(parseSql("SELECT 99999999999999999999 FROM t"), "out of range");  // expressions are allowed in SELECT now
     CHECK_THROWS_MSG(parseSql("SELECT * FROM t WHERE a = 99999999999999999999"), "out of range");
     CHECK(parseSql("   ;  -- only a comment\n").empty());
     CHECK_EQ(parseSql("\xEF\xBB\xBFSHOW TABLES;").size(), 1u);  // UTF-8 BOM from Notepad/PowerShell

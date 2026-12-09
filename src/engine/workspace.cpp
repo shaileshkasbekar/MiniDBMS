@@ -38,16 +38,7 @@ bool isEmptyDirectory(const fs::path& p) {
 Workspace::Workspace(const std::string& rootDir, bool rememberSelection)
     : root_(rootDir), currentName_(kMainDatabase), rememberSelection_(rememberSelection) {
     db_ = std::make_unique<Database>(root_);
-    // Finish deleting databases whose DROP was interrupted after the rename
-    // (e.g. a file inside was still open). Failures are retried next start.
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(root_, ec)) {
-        const std::string name = entry.path().filename().string();
-        if (name.rfind(kTrashPrefix, 0) == 0) {
-            std::error_code rm;
-            fs::remove_all(entry.path(), rm);
-        }
-    }
+    cleanupDroppedFolders(root_);
 
     if (!rememberSelection_) return;
     std::string saved;
@@ -111,25 +102,42 @@ void Workspace::use(const std::string& name) {
 
 bool Workspace::hasDatabase(const std::string& name) const { return exists(name); }
 
-std::string Workspace::pathFor(const std::string& name) const {
-    return name == kMainDatabase ? root_ : (fs::path(root_) / name).string();
+std::string Workspace::databasePath(const std::string& root, const std::string& name) {
+    return name == kMainDatabase ? root : (fs::path(root) / name).string();
 }
 
-bool Workspace::exists(const std::string& name) const {
+bool Workspace::databaseExists(const std::string& root, const std::string& name) {
     // Only valid identifiers can name a database, so a name can never point
     // outside the data folder (e.g. "../x").
-    return name == kMainDatabase || (isValidName(name) && isDatabaseFolder(fs::path(root_) / name));
+    return name == kMainDatabase || (isValidName(name) && isDatabaseFolder(fs::path(root) / name));
 }
 
-std::vector<std::string> Workspace::databaseNames() const {
+std::vector<std::string> Workspace::listDatabases(const std::string& root) {
     std::vector<std::string> names;
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(root_, ec))
+    for (const auto& entry : fs::directory_iterator(root, ec))
         if (isDatabaseFolder(entry.path())) names.push_back(entry.path().filename().string());
     std::sort(names.begin(), names.end());
     names.insert(names.begin(), kMainDatabase);
     return names;
 }
+
+void Workspace::cleanupDroppedFolders(const std::string& root) {
+    // Finish deleting databases whose DROP was interrupted after the rename
+    // (e.g. a file inside was still open). Failures are retried next start.
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(root, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind(kTrashPrefix, 0) == 0) {
+            std::error_code rm;
+            fs::remove_all(entry.path(), rm);
+        }
+    }
+}
+
+std::string Workspace::pathFor(const std::string& name) const { return databasePath(root_, name); }
+bool Workspace::exists(const std::string& name) const { return databaseExists(root_, name); }
+std::vector<std::string> Workspace::databaseNames() const { return listDatabases(root_); }
 
 QueryResult Workspace::execute(const std::string& sql) {
     std::vector<Statement> stmts = parseSql(sql);
@@ -146,6 +154,12 @@ std::vector<QueryResult> Workspace::executeScript(const std::string& sql) {
 }
 
 QueryResult Workspace::executeStatement(Statement& stmt) {
+    const bool databaseLevel = std::holds_alternative<CreateDatabaseStmt>(stmt) ||
+                               std::holds_alternative<DropDatabaseStmt>(stmt) ||
+                               std::holds_alternative<UseDatabaseStmt>(stmt);
+    if (databaseLevel && db_->inTransaction())
+        throw DbError(statementKind(stmt) + " is not allowed while transaction " +
+                      std::to_string(db_->transactionId()) + " is active; COMMIT or ROLLBACK first");
     if (auto* s = std::get_if<CreateDatabaseStmt>(&stmt)) return createDatabase(*s);
     if (auto* s = std::get_if<DropDatabaseStmt>(&stmt)) return dropDatabase(*s);
     if (auto* s = std::get_if<UseDatabaseStmt>(&stmt)) return useDatabase(*s);
@@ -153,16 +167,16 @@ QueryResult Workspace::executeStatement(Statement& stmt) {
     return db_->executeStatement(stmt);
 }
 
-QueryResult Workspace::createDatabase(const CreateDatabaseStmt& s) {
+QueryResult Workspace::createDatabaseFolder(const std::string& root, const CreateDatabaseStmt& s) {
     QueryResult r;
-    if (exists(s.name)) {
+    if (databaseExists(root, s.name)) {
         if (s.ifNotExists) {
             r.message = "Database '" + s.name + "' already exists (skipped).";
             return r;
         }
         throw DbError("Database '" + s.name + "' already exists");
     }
-    const fs::path dir = pathFor(s.name);
+    const fs::path dir = databasePath(root, s.name);
     std::error_code ec;
     const bool reuseEmptyFolder = isEmptyDirectory(dir);
     if (!reuseEmptyFolder) {
@@ -181,6 +195,29 @@ QueryResult Workspace::createDatabase(const CreateDatabaseStmt& s) {
                 std::string(reuseEmptyFolder ? " (in the existing empty folder)" : "") +
                 ". Switch to it with: USE " + s.name + ";";
     return r;
+}
+
+QueryResult Workspace::createDatabase(const CreateDatabaseStmt& s) { return createDatabaseFolder(root_, s); }
+
+void Workspace::removeDatabaseFolder(const std::string& root, const std::string& name) {
+    const fs::path dir = databasePath(root, name);
+    // Step 1: rename the folder away. On Windows this fails (and changes
+    // nothing) if any program still uses the folder, so a DROP either removes
+    // the database completely or leaves it fully intact.
+    fs::path trash;
+    std::error_code ec;
+    for (int i = 0; i < 1000; ++i) {
+        trash = fs::path(root) / (std::string(kTrashPrefix) + name + "-" + std::to_string(i));
+        if (!fs::exists(trash, ec)) break;
+    }
+    fs::rename(dir, trash, ec);
+    if (ec)
+        throw DbError("Cannot drop database '" + name + "': its folder is in use by another program (" +
+                      ec.message() + "). Close any terminal, Explorer window or editor that has it open and try again. "
+                      "Nothing was deleted.");
+    // Step 2: delete the renamed folder. If that fails, the database is
+    // already gone from SHOW DATABASES; the leftover is removed on next start.
+    fs::remove_all(trash, ec);
 }
 
 QueryResult Workspace::dropDatabase(const DropDatabaseStmt& s) {
@@ -204,17 +241,9 @@ QueryResult Workspace::dropDatabase(const DropDatabaseStmt& s) {
         DirectoryLock probe(dir.string());  // throws if another MiniDB program has it open
     }
 
-    // Step 1: rename the folder away. On Windows this fails (and changes
-    // nothing) if any program still uses the folder, so a DROP either removes
-    // the database completely or leaves it fully intact.
-    fs::path trash;
-    std::error_code ec;
-    for (int i = 0; i < 1000; ++i) {
-        trash = fs::path(root_) / (std::string(kTrashPrefix) + s.name + "-" + std::to_string(i));
-        if (!fs::exists(trash, ec)) break;
-    }
-    fs::rename(dir, trash, ec);
-    if (ec) {
+    try {
+        removeDatabaseFolder(root_, s.name);
+    } catch (const DbError&) {
         if (wasCurrent) {  // restore the previous state
             try {
                 db_ = std::make_unique<Database>(dir.string());
@@ -222,31 +251,33 @@ QueryResult Workspace::dropDatabase(const DropDatabaseStmt& s) {
             } catch (const std::exception&) {
             }
         }
-        throw DbError("Cannot drop database '" + s.name + "': its folder is in use by another program (" +
-                      ec.message() + "). Close any terminal, Explorer window or editor that has it open and try again. "
-                      "Nothing was deleted.");
+        throw;
     }
-
-    // Step 2: delete the renamed folder. If that fails, the database is
-    // already gone from SHOW DATABASES; the leftover is removed on next start.
-    fs::remove_all(trash, ec);
     if (wasCurrent) saveSelection();
     r.message = "Database '" + s.name + "' dropped." + (wasCurrent ? " Now using 'main'." : "");
     return r;
 }
 
+void Workspace::checkUsable(const std::string& root, const std::string& name) {
+    if (!isValidName(name))
+        throw DbError("Invalid database name '" + name + "' (use letters, digits and _, starting with a letter)");
+    if (!databaseExists(root, name)) {
+        if (isEmptyDirectory(databasePath(root, name)))
+            throw DbError("Database '" + name + "' does not exist: the folder '" + name +
+                          "' is empty (no MiniDB marker or catalog). Run CREATE DATABASE " + name +
+                          "; to turn it into a database.");
+        throw DbError("Database '" + name + "' does not exist (create it with CREATE DATABASE " + name + ";)");
+    }
+}
+
 QueryResult Workspace::useDatabase(const UseDatabaseStmt& s) {
     QueryResult r;
-    if (!isValidName(s.name))
-        throw DbError("Invalid database name '" + s.name + "' (use letters, digits and _, starting with a letter)");
-    if (!exists(s.name)) {
-        if (isEmptyDirectory(pathFor(s.name)))
-            throw DbError("Database '" + s.name + "' does not exist: the folder '" + s.name +
-                          "' is empty (no MiniDB marker or catalog). Run CREATE DATABASE " + s.name +
-                          "; to turn it into a database.");
-        throw DbError("Database '" + s.name + "' does not exist (create it with CREATE DATABASE " + s.name + ";)");
-    }
+    checkUsable(root_, s.name);
     if (s.name != currentName_) {
+        if (db_->inTransaction())
+            throw DbError("Cannot switch to database '" + s.name + "' while transaction " +
+                          std::to_string(db_->transactionId()) + " is active in '" + currentName_ +
+                          "'; COMMIT or ROLLBACK first");
         auto next = std::make_unique<Database>(pathFor(s.name));  // open first: on error we keep the old one
         db_ = std::move(next);
         currentName_ = s.name;
